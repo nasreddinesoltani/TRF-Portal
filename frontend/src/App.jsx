@@ -19,6 +19,7 @@ const PublicHome = lazy(() => import("./pages/PublicHome"));
 const Analytics = lazy(() => import("./pages/Analytics"));
 const ChangePassword = lazy(() => import("./pages/ChangePassword"));
 const CreateAthlete = lazy(() => import("./pages/CreateAthlete"));
+const LicenseAttention = lazy(() => import("./pages/LicenseAttention"));
 const Clubs = lazy(() => import("./pages/Clubs"));
 const ClubDetail = lazy(() => import("./pages/ClubDetail"));
 const ImportAthletes = lazy(() => import("./pages/ImportAthletes"));
@@ -243,6 +244,14 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={["admin", "club_manager"]}>
                   <CreateAthlete />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/license-attention"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <LicenseAttention />
                 </ProtectedRoute>
               }
             />

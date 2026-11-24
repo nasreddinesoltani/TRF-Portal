@@ -29,7 +29,15 @@ import {
 const API_BASE_URL = "";
 
 // Modern stat card component
-const StatCard = ({ title, value, subtitle, icon, color = "blue", trend }) => {
+const StatCard = ({
+  title,
+  value,
+  subtitle,
+  icon,
+  color = "blue",
+  trend,
+  onClick,
+}) => {
   const colorClasses = {
     blue: "bg-white border-blue-100 text-blue-700 shadow-blue-50/50",
     green: "bg-white border-emerald-100 text-emerald-700 shadow-emerald-50/50",
@@ -52,7 +60,22 @@ const StatCard = ({ title, value, subtitle, icon, color = "blue", trend }) => {
 
   return (
     <div
-      className={`rounded-2xl border p-6 ${colorClasses[color]} transition-all hover:shadow-lg shadow-sm group`}
+      className={`rounded-2xl border p-6 ${colorClasses[color]} transition-all hover:shadow-lg shadow-sm group ${
+        onClick ? "cursor-pointer" : ""
+      }`}
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
     >
       <div className="flex items-start justify-between">
         <div className="space-y-1">
@@ -828,7 +851,7 @@ function Dashboard() {
   const byGender = athleteStats?.byGender || {};
   const attention = athleteStats?.attention || {};
 
-  // Current season data (only athletes with active membership in current season)
+  // Current season data (all athletes with a membership in the current season)
   const currentSeason = athleteStats?.currentSeason || new Date().getFullYear();
   const seasonData = athleteStats?.season || {};
   const currentSeasonActive = seasonData.total || 0;
@@ -1037,6 +1060,7 @@ function Dashboard() {
           subtitle="Urgent Issues"
           color="red"
           icon={<AlertCircle className="h-6 w-6" />}
+          onClick={() => navigate("/license-attention")}
         />
       </div>
 

@@ -342,7 +342,86 @@ export const searchAthletes = asyncHandler(async (req, res) => {
   res.json(athletes);
 });
 
-// @desc    Export eligible athletes across all clubs to a single Excel file
+// @desc    List current-season athletes whose license needs attention
+// @route   GET /api/athletes/license-attention
+// @access  Admin
+export const listLicenseAttentionAthletes = asyncHandler(async (req, res) => {
+  const seasonYear = getSeasonYear();
+
+  const athletes = await Athlete.find({
+    status: { $in: LICENSE_ATTENTION_STATUSES },
+    memberships: {
+      $elemMatch: {
+        season: seasonYear,
+      },
+    },
+  })
+    .select(
+      "firstName lastName firstNameAr lastNameAr gender cin passportNumber licenseNumber birthDate status documentsStatus documentsIssues documents memberships categoryAssignments",
+    )
+    .populate("memberships.club", "name nameAr code")
+    .lean();
+
+  const rows = athletes
+    .map((athlete) => {
+      const seasonMemberships = (athlete.memberships || []).filter(
+        (membership) => Number(membership?.season) === Number(seasonYear),
+      );
+      const membership =
+        seasonMemberships.find(
+          (entry) =>
+            (entry?.membershipType || "").toLowerCase() === "primary",
+        ) || seasonMemberships[0];
+      const categoryAssignment = (athlete.categoryAssignments || []).find(
+        (assignment) =>
+          assignment?.type === "national" &&
+          Number(assignment?.season) === Number(seasonYear),
+      );
+      const evaluation = evaluateDocumentStatuses(athlete);
+
+      return {
+        ...athlete,
+        issueStatus: athlete.status || evaluation.status,
+        issueLabels: evaluation.issues || athlete.documentsIssues || [],
+        documentsStatus: athlete.documentsStatus || evaluation.status,
+        membershipStatus: membership?.status || "",
+        club: membership?.club || null,
+        category:
+          categoryAssignment?.titles?.ar ||
+          categoryAssignment?.titles?.en ||
+          categoryAssignment?.abbreviation ||
+          "",
+      };
+    })
+    .sort((a, b) =>
+      `${a.lastName || ""} ${a.firstName || ""}`.localeCompare(
+        `${b.lastName || ""} ${b.firstName || ""}`,
+      ),
+    );
+
+  res.json({ season: seasonYear, athletes: rows });
+});
+
+// @desc    List seasons present in athlete memberships
+// @route   GET /api/athletes/seasons
+// @access  Admin
+export const getAthleteMembershipSeasons = asyncHandler(async (req, res) => {
+  const seasons = await Athlete.aggregate([
+    { $unwind: "$memberships" },
+    { $match: { "memberships.status": "active" } },
+    { $group: { _id: "$memberships.season" } },
+  ]);
+  const availableSeasons = [
+    ...new Set([
+      getSeasonYear(),
+      ...seasons.map((entry) => Number(entry._id)).filter(Number.isInteger),
+    ]),
+  ].sort((a, b) => b - a);
+
+  res.json({ seasons: availableSeasons });
+});
+
+// @desc   Export eligible athletes across all clubs to a single Excel file
 // @route   GET /api/athletes/export/eligible-excel
 // @access  Admin
 export const exportEligibleAthletesExcel = asyncHandler(async (req, res) => {
@@ -481,6 +560,130 @@ export const exportEligibleAthletesExcel = asyncHandler(async (req, res) => {
   res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
   res.send(buffer);
 });
+
+// @desc    Export active athlete memberships for the selected season
+// @route   GET /api/athletes/export/current-season-excel?season=YYYY
+// @access  Admin
+export const exportCurrentSeasonAthletesExcel = asyncHandler(
+  async (req, res) => {
+    const requestedSeason = req.query.season;
+    const seasonYear = requestedSeason
+      ? Number.parseInt(requestedSeason, 10)
+      : getSeasonYear();
+
+    if (
+      !Number.isInteger(seasonYear) ||
+      seasonYear < 1900 ||
+      seasonYear > 2100 ||
+      (requestedSeason && !/^\d{4}$/.test(requestedSeason))
+    ) {
+      return res.status(400).json({ message: "Invalid season" });
+    }
+
+    const athletes = await Athlete.find({
+      memberships: {
+        $elemMatch: {
+          season: seasonYear,
+          status: "active",
+        },
+      },
+    })
+      .select(
+        "firstName lastName firstNameAr lastNameAr gender cin passportNumber licenseNumber birthDate memberships categoryAssignments",
+      )
+      .populate("memberships.club", "name nameAr")
+      .lean();
+
+    const rows = athletes.flatMap((athlete) => {
+      const activeSeasonMemberships = (athlete.memberships || []).filter(
+        (membership) =>
+          Number(membership?.season) === Number(seasonYear) &&
+          (membership?.status || "").toLowerCase() === "active",
+      );
+      const categoryAssignment = (athlete.categoryAssignments || []).find(
+        (assignment) =>
+          assignment?.type === "national" &&
+          Number(assignment?.season) === Number(seasonYear),
+      );
+
+      return activeSeasonMemberships.map((membership) => ({
+        firstName: athlete.firstName || "",
+        lastName: athlete.lastName || "",
+        firstNameAr: athlete.firstNameAr || "",
+        lastNameAr: athlete.lastNameAr || "",
+        gender: athlete.gender || "",
+        cin: athlete.cin || "",
+        passportNumber: athlete.passportNumber || "",
+        licenseNumber: athlete.licenseNumber || "",
+        birthDate: athlete.birthDate || null,
+        categoryAr:
+          categoryAssignment?.titles?.ar ||
+          categoryAssignment?.abbreviation ||
+          "",
+        clubNameAr: membership?.club?.nameAr || membership?.club?.name || "",
+        membershipStatus: membership?.status || "",
+      }));
+    })
+      .sort((a, b) => {
+        const lastNameCompare = a.lastNameAr.localeCompare(b.lastNameAr);
+        if (lastNameCompare !== 0) {
+          return lastNameCompare;
+        }
+        const firstNameCompare = a.firstNameAr.localeCompare(b.firstNameAr);
+        if (firstNameCompare !== 0) {
+          return firstNameCompare;
+        }
+        return a.clubNameAr.localeCompare(b.clubNameAr);
+      });
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "TRF Portal";
+    workbook.created = new Date();
+
+    const worksheet = workbook.addWorksheet(`Athletes ${seasonYear}`);
+    worksheet.columns = [
+      { header: "First Name", key: "firstName", width: 22 },
+      { header: "Last Name", key: "lastName", width: 22 },
+      { header: "Arabic First Name", key: "firstNameAr", width: 24 },
+      { header: "Arabic Last Name", key: "lastNameAr", width: 24 },
+      { header: "Gender", key: "gender", width: 14 },
+      { header: "CIN", key: "cin", width: 20 },
+      { header: "Passport Number", key: "passportNumber", width: 22 },
+      { header: "License Number", key: "licenseNumber", width: 20 },
+      { header: "Birth Date", key: "birthDate", width: 16 },
+      { header: "Category (Arabic)", key: "categoryAr", width: 26 },
+      { header: "Club Name (Arabic)", key: "clubNameAr", width: 34 },
+      { header: "Membership Status", key: "membershipStatus", width: 20 },
+    ];
+
+    worksheet.getRow(1).font = { bold: true };
+    worksheet.getRow(1).alignment = { vertical: "middle" };
+
+    rows.forEach((row) => {
+      const excelRow = worksheet.addRow({
+        ...row,
+        birthDate: row.birthDate ? new Date(row.birthDate) : "",
+      });
+      excelRow.getCell("birthDate").numFmt = "yyyy-mm-dd";
+    });
+
+    worksheet.views = [{ state: "frozen", ySplit: 1 }];
+    worksheet.autoFilter = {
+      from: "A1",
+      to: "L1",
+    };
+
+    const fileName = `active_athlete_memberships_${seasonYear}.xlsx`;
+    const buffer = await workbook.xlsx.writeBuffer();
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    res.send(buffer);
+  },
+);
 
 // @desc    Download all athlete photos in a single ZIP file
 // @route   GET /api/athletes/export/photos-zip
@@ -626,7 +829,7 @@ export const getAthleteStatistics = asyncHandler(async (req, res) => {
     licensedCount,
     uniqueClubAgg,
     lastUpdatedEntry,
-    // Current season stats - only athletes with active membership in current season
+    // Current season stats - all athletes with a membership in the current season
     currentSeasonAgg,
   ] = await Promise.all([
     Athlete.countDocuments(filters),
@@ -695,7 +898,6 @@ export const getAthleteStatistics = asyncHandler(async (req, res) => {
                 ? new mongoose.Types.ObjectId(clubId)
                 : { $ne: null },
               season: currentSeason,
-              status: { $in: ["active", "pending"] },
             },
           },
         },
@@ -790,7 +992,7 @@ export const getAthleteStatistics = asyncHandler(async (req, res) => {
   const uniqueClubs = uniqueClubAgg?.[0]?.count || 0;
   const lastUpdated = lastUpdatedEntry?.updatedAt || null;
 
-  // Process current season stats (only athletes with ACTIVE membership)
+  // Process current season stats (all current-season memberships)
   const seasonData = currentSeasonAgg?.[0] || {};
   const seasonStatusMap = normaliseFacet(seasonData.byLicenseStatus || []);
   const seasonGenderMap = normaliseFacet(seasonData.byGender || []);
@@ -810,7 +1012,7 @@ export const getAthleteStatistics = asyncHandler(async (req, res) => {
       female: seasonGenderMap.get("female") || 0,
       unknown: seasonGenderMap.get("unknown") || 0,
     },
-    // Attention: athletes with ACTIVE membership who have license issues
+    // Attention: current-season athletes with license issues
     attention: {
       total:
         (seasonStatusMap.get("pending_documents") || 0) +

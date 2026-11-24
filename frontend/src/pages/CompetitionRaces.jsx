@@ -3397,6 +3397,12 @@ const CompetitionRaces = () => {
   }, [competition, categories, races]);
 
   const scopeDimensionLabel = isInternationalCompetition ? "Country" : "Club";
+  const supportsFinalQualification =
+    canManageRaceSchedule &&
+    !isInternationalCompetition &&
+    competition?.discipline === "classic" &&
+    competition?.competitionType === "championship" &&
+    competition?.stages?.length > 0;
 
   const loadRegistrationSummary = useCallback(async () => {
     if (!token || !competitionId) return;
@@ -10317,8 +10323,10 @@ const CompetitionRaces = () => {
       const club = lane?.club;
       const candidates = [
         lane?.representingNation,
+        athleteObj?.representingNation,
         athleteObj?.countryCode,
         athleteObj?.country?.code,
+        athleteObj?.nationalityCode,
         athleteObj?.country,
         athleteObj?.nationality,
         lane?.countryCode,
@@ -10332,9 +10340,10 @@ const CompetitionRaces = () => {
       const first = candidates.find(
         (item) => item !== undefined && item !== null && String(item).trim(),
       );
-      return normalizeCountryCode(first);
+      const countryCode = normalizeCountryCode(first);
+      return getCountry(countryCode)?.iocCode || countryCode;
     },
-    [normalizeCountryCode],
+    [getCountry, normalizeCountryCode],
   );
 
   const collectAssignedEntriesRows = useCallback(() => {
@@ -10385,6 +10394,14 @@ const CompetitionRaces = () => {
           : crewMembers.length > 0
             ? crewMembers.length
             : 1;
+        const athleteIds = new Set();
+        const laneAthleteId =
+          toDocumentId(lane?.athlete) || toDocumentId(laneAthlete);
+        if (laneAthleteId) athleteIds.add(laneAthleteId);
+        crewMembers.forEach((member) => {
+          const memberId = toDocumentId(member);
+          if (memberId) athleteIds.add(memberId);
+        });
 
         const clubCode =
           lane?.club?.code ||
@@ -10407,6 +10424,7 @@ const CompetitionRaces = () => {
           clubNameFr,
           clubNameAr,
           athleteName,
+          athleteIds: [...athleteIds],
           country,
           athleteUnitCount,
         });
@@ -10421,6 +10439,101 @@ const CompetitionRaces = () => {
     raceAthleteLookup,
     resolveLaneCountry,
   ]);
+
+  const collectRegisteredEntriesRows = useCallback(() => {
+    const rows = [];
+
+    (registrationStats?.byCategory || []).forEach((categoryStats) => {
+      (categoryStats.entries || []).forEach((entry) => {
+        const categoryId =
+          toDocumentId(entry.category) || toDocumentId(categoryStats.id);
+        const category =
+          entry.category && typeof entry.category === "object"
+            ? entry.category
+            : categories.find((item) => toDocumentId(item) === categoryId);
+        const boatClassId = toDocumentId(entry.boatClass);
+        const boatClass =
+          entry.boatClass && typeof entry.boatClass === "object"
+            ? entry.boatClass
+            : boatClasses.find((item) => toDocumentId(item) === boatClassId);
+        const athlete =
+          entry.athlete && typeof entry.athlete === "object"
+            ? entry.athlete
+            : raceAthleteLookup.get(toDocumentId(entry.athlete));
+        const crewMembers = (Array.isArray(entry.crew) ? entry.crew : [])
+          .map((member) =>
+            member && typeof member === "object"
+              ? member
+              : raceAthleteLookup.get(toDocumentId(member)),
+          )
+          .filter(Boolean);
+        const club = entry.club;
+        const clubCode =
+          club?.code || club?.name?.slice(0, 4).toUpperCase() || "-";
+        const country = resolveLaneCountry(
+          { representingNation: entry.representingNation, club },
+          athlete || crewMembers[0],
+        );
+        const athleteIds = new Set();
+        const athleteId = toDocumentId(entry.athlete);
+        if (athleteId) athleteIds.add(athleteId);
+        (Array.isArray(entry.crew) ? entry.crew : []).forEach((member) => {
+          const memberId = toDocumentId(member);
+          if (memberId) athleteIds.add(memberId);
+        });
+        const athleteRoster = athlete
+          ? [athlete]
+          : crewMembers;
+
+        rows.push({
+          eventCode: generateRaceCode(category, boatClass) || "-",
+          eventName:
+            formatEventTitleWithBoatClass(category, boatClass, "en") || "-",
+          eventNameAr: formatEventTitleWithBoatClass(
+            category,
+            boatClass,
+            "ar",
+          ),
+          eventNumber:
+            eventNumberMap.get(`${categoryId}_${boatClassId || "null"}`) ||
+            null,
+          clubCode,
+          clubName: resolveClubLabel(club) || clubCode,
+          clubNameFr: club?.names?.fr || club?.nameFr || club?.name || "",
+          clubNameAr: club?.names?.ar || club?.nameAr || club?.name || "",
+          athleteName: athlete
+            ? formatAthleteName(athlete)
+            : crewMembers.map(formatAthleteName).join(" / ") || "Unassigned",
+          athleteIds: [...athleteIds],
+          athleteRoster: athleteRoster.map((member) => ({
+            id: toDocumentId(member),
+            name: formatAthleteName(member),
+            birthDate:
+              member.birthDate || member.dateOfBirth || member.dob || null,
+          })),
+          country,
+          athleteUnitCount:
+            crewMembers.length > 0 ? crewMembers.length : athlete ? 1 : 0,
+        });
+      });
+    });
+
+    return rows;
+  }, [
+    registrationStats,
+    categories,
+    boatClasses,
+    raceAthleteLookup,
+    resolveLaneCountry,
+    eventNumberMap,
+  ]);
+
+  const collectEntriesReportRows = useCallback(() => {
+    const registeredRows = collectRegisteredEntriesRows();
+    return registeredRows.length
+      ? registeredRows
+      : collectAssignedEntriesRows();
+  }, [collectAssignedEntriesRows, collectRegisteredEntriesRows]);
 
   const exportEntriesReportPdf = useCallback(
     async ({ title, filePrefix, head, body }) => {
@@ -10506,7 +10619,12 @@ const CompetitionRaces = () => {
     toast.info("Generating Entry List by Event PDF...");
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const rows = collectAssignedEntriesRows().sort((a, b) => {
+    if (loadingRegistration && !registrationStats) {
+      toast.info("Registration data is still loading. Please try again shortly.");
+      return;
+    }
+
+    const rows = collectEntriesReportRows().sort((a, b) => {
       const eventNumberA = Number(a.eventNumber || Number.MAX_SAFE_INTEGER);
       const eventNumberB = Number(b.eventNumber || Number.MAX_SAFE_INTEGER);
       if (eventNumberA !== eventNumberB) {
@@ -10921,13 +11039,24 @@ const CompetitionRaces = () => {
       console.error("exportEntryListByEventPDF error:", error);
       toast.error("Failed to export Entry List by Event");
     }
-  }, [collectAssignedEntriesRows, competition, isInternationalCompetition]);
+  }, [
+    collectEntriesReportRows,
+    competition,
+    isInternationalCompetition,
+    loadingRegistration,
+    registrationStats,
+  ]);
 
   const exportEntriesByEventPDF = useCallback(async () => {
     toast.info("Generating Entries by Event PDF...");
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const rows = collectAssignedEntriesRows();
+    if (loadingRegistration && !registrationStats) {
+      toast.info("Registration data is still loading. Please try again shortly.");
+      return;
+    }
+
+    const rows = collectEntriesReportRows();
     if (!rows.length) {
       toast.info("No entries available to export.");
       return;
@@ -11582,14 +11711,37 @@ const CompetitionRaces = () => {
       console.error("exportEntriesByEventPDF error:", error);
       toast.error("Failed to export Entries by Event");
     }
-  }, [collectAssignedEntriesRows, competition, isInternationalCompetition]);
+  }, [
+    collectEntriesReportRows,
+    competition,
+    isInternationalCompetition,
+    loadingRegistration,
+    registrationStats,
+  ]);
 
   const exportNumberOfEntriesByCountryPDF = useCallback(async () => {
     toast.info(`Generating Number of Entries by ${scopeDimensionLabel} PDF...`);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const rows = collectAssignedEntriesRows();
+    if (loadingRegistration && !registrationStats) {
+      toast.info("Registration data is still loading. Please try again shortly.");
+      return;
+    }
+
+    const rows = collectEntriesReportRows();
     const byDimension = new Map();
+    const globalAthleteIds = new Set();
+    const getRowAthleteKeys = (row) => {
+      const athleteIds = Array.isArray(row.athleteIds)
+        ? row.athleteIds.filter(Boolean).map(String)
+        : [];
+      if (athleteIds.length) return athleteIds;
+      return String(row.athleteName || "")
+        .split("/")
+        .map((name) => name.trim())
+        .filter((name) => name && name.toLowerCase() !== "unassigned")
+        .map((name) => `name:${name.toLowerCase()}`);
+    };
 
     rows.forEach((row) => {
       const key = isInternationalCompetition
@@ -11598,15 +11750,20 @@ const CompetitionRaces = () => {
       const current = byDimension.get(key) || {
         label: key,
         entries: 0,
-        athletes: 0,
-        clubs: new Set(),
+        athletes: isInternationalCompetition ? new Set() : 0,
         events: new Set(),
         clubNameFr: "",
         clubNameAr: "",
       };
       current.entries += 1;
-      current.athletes += Number(row.athleteUnitCount || 1);
-      current.clubs.add(row.clubCode || row.clubName || "-");
+      if (isInternationalCompetition) {
+        getRowAthleteKeys(row).forEach((athleteId) => {
+          current.athletes.add(athleteId);
+          globalAthleteIds.add(athleteId);
+        });
+      } else {
+        current.athletes += Number(row.athleteUnitCount ?? 1);
+      }
       current.events.add(`${row.eventCode} - ${row.eventName}`);
       if (!current.clubNameFr && row.clubNameFr) {
         current.clubNameFr = row.clubNameFr;
@@ -11740,7 +11897,14 @@ const CompetitionRaces = () => {
       yPos += 2;
 
       const globalHead = isInternationalCompetition
-        ? ["Nbr", scopeDimensionLabel, "Athletes", "Entries", "Clubs"]
+        ? [
+            "Nbr",
+            "Country Code",
+            "Country Name (EN)",
+            "Country Name (AR)",
+            "Athletes",
+            "Entries",
+          ]
         : [
             "Nbr",
             "Club",
@@ -11756,9 +11920,12 @@ const CompetitionRaces = () => {
           ? [
               String(index + 1),
               row.label,
-              String(row.athletes || 0),
+              getCountry(row.label)?.names?.en ||
+                countryLabel(row.label) ||
+                row.label,
+              getCountry(row.label)?.names?.ar || "-",
+              String(row.athletes.size),
               String(row.entries),
-              String(row.clubs.size),
             ]
           : [
               String(index + 1),
@@ -11771,10 +11938,12 @@ const CompetitionRaces = () => {
             ],
       );
 
-      const totalAthletesGlobal = summaryRows.reduce(
-        (sum, row) => sum + Number(row.athletes || 0),
-        0,
-      );
+      const totalAthletesGlobal = isInternationalCompetition
+        ? globalAthleteIds.size
+        : summaryRows.reduce(
+            (sum, row) => sum + Number(row.athletes || 0),
+            0,
+          );
       const totalEntriesGlobal = summaryRows.reduce(
         (sum, row) => sum + Number(row.entries || 0),
         0,
@@ -11782,20 +11951,15 @@ const CompetitionRaces = () => {
       const totalEventGroups = new Set(
         rows.map((row) => `${row.eventCode || "-"}||${row.eventName || "-"}`),
       ).size;
-      const totalLastColumnGlobal = summaryRows.reduce(
-        (sum, row) =>
-          sum + Number(isInternationalCompetition ? row.clubs?.size || 0 : 0),
-        0,
-      );
-
       globalBody.push(
         isInternationalCompetition
           ? [
               "",
               "Total",
+              "",
+              "",
               String(totalAthletesGlobal),
               String(totalEntriesGlobal),
-              String(totalLastColumnGlobal),
             ]
           : [
               "",
@@ -11810,11 +11974,12 @@ const CompetitionRaces = () => {
 
       const globalColumnStyles = isInternationalCompetition
         ? {
-            0: { cellWidth: 14, halign: "center" },
-            1: { cellWidth: 96 },
-            2: { cellWidth: 20, halign: "center", fontStyle: "bold" },
-            3: { cellWidth: 20, halign: "center", fontStyle: "bold" },
-            4: { cellWidth: 20, halign: "center", fontStyle: "bold" },
+            0: { cellWidth: 12, halign: "center" },
+            1: { cellWidth: 24, halign: "center", fontStyle: "bold" },
+            2: { cellWidth: 48 },
+            3: { cellWidth: 48, halign: "right" },
+            4: { cellWidth: 24, halign: "center", fontStyle: "bold" },
+            5: { cellWidth: 24, halign: "center", fontStyle: "bold" },
           }
         : {
             0: { cellWidth: 12, halign: "center" },
@@ -11861,7 +12026,6 @@ const CompetitionRaces = () => {
           }
 
           if (
-            !isInternationalCompetition &&
             arabicFontName &&
             data.section === "body" &&
             data.column.index === 3
@@ -11930,23 +12094,38 @@ const CompetitionRaces = () => {
       rows.forEach((row) => {
         const dimension = dimensionLabelForRow(row);
         const eventKey = `${row.eventCode}||${row.eventName}`;
-        const athleteUnits = Number(row.athleteUnitCount || 1);
         if (!matrixCounts.has(dimension)) {
           matrixCounts.set(dimension, new Map());
         }
         const bucket = matrixCounts.get(dimension);
-        bucket.set(eventKey, (bucket.get(eventKey) || 0) + athleteUnits);
-        dimensionAthleteTotals.set(
-          dimension,
-          (dimensionAthleteTotals.get(dimension) || 0) + athleteUnits,
-        );
+        if (isInternationalCompetition) {
+          if (!bucket.has(eventKey)) bucket.set(eventKey, new Set());
+          if (!dimensionAthleteTotals.has(dimension)) {
+            dimensionAthleteTotals.set(dimension, new Set());
+          }
+          getRowAthleteKeys(row).forEach((athleteId) => {
+            bucket.get(eventKey).add(athleteId);
+            dimensionAthleteTotals.get(dimension).add(athleteId);
+          });
+        } else {
+          const athleteUnits = Number(row.athleteUnitCount ?? 1);
+          bucket.set(eventKey, (bucket.get(eventKey) || 0) + athleteUnits);
+          dimensionAthleteTotals.set(
+            dimension,
+            (dimensionAthleteTotals.get(dimension) || 0) + athleteUnits,
+          );
+        }
       });
 
       const orderedDimensions = summaryRows.map((item) => item.label);
-      const grandTotal = Array.from(dimensionAthleteTotals.values()).reduce(
-        (sum, value) => sum + Number(value || 0),
-        0,
-      );
+      const getAthleteCount = (value) =>
+        value instanceof Set ? value.size : Number(value || 0);
+      const grandTotal = isInternationalCompetition
+        ? globalAthleteIds.size
+        : Array.from(dimensionAthleteTotals.values()).reduce(
+            (sum, value) => sum + getAthleteCount(value),
+            0,
+          );
 
       const codeForDimension = (value) => {
         const text = String(value || "").trim();
@@ -12083,8 +12262,12 @@ const CompetitionRaces = () => {
 
         const matrixBody = orderedDimensions.map((dimension) => {
           const bucket = matrixCounts.get(dimension) || new Map();
-          const chunkValues = chunk.map((event) => bucket.get(event.key) || 0);
-          const rowTotal = Number(dimensionAthleteTotals.get(dimension) || 0);
+          const chunkValues = chunk.map((event) =>
+            getAthleteCount(bucket.get(event.key)),
+          );
+          const rowTotal = getAthleteCount(
+            dimensionAthleteTotals.get(dimension),
+          );
           return [
             dimension,
             ...chunkValues.map((value) => (value > 0 ? String(value) : "")),
@@ -12096,7 +12279,7 @@ const CompetitionRaces = () => {
         const chunkTotals = chunk.map((event) =>
           orderedDimensions.reduce((sum, dimension) => {
             const bucket = matrixCounts.get(dimension) || new Map();
-            return sum + (bucket.get(event.key) || 0);
+            return sum + getAthleteCount(bucket.get(event.key));
           }, 0),
         );
 
@@ -12275,16 +12458,26 @@ const CompetitionRaces = () => {
       );
     }
   }, [
-    collectAssignedEntriesRows,
+    collectEntriesReportRows,
     competition,
     isInternationalCompetition,
+    loadingRegistration,
+    registrationStats,
     scopeDimensionLabel,
+    countryLabel,
+    getCountry,
   ]);
 
   const exportEntryListByCountryPDF = useCallback(async () => {
     toast.info(`Generating Entry List by ${scopeDimensionLabel} PDF...`);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
+    if (loadingRegistration && !registrationStats) {
+      toast.info("Registration data is still loading. Please try again shortly.");
+      return;
+    }
+
+    const registeredRows = collectRegisteredEntriesRows();
     const raceRows = [];
     const registrationEntriesByCategory = new Map();
     let rowSequence = 0;
@@ -12319,7 +12512,49 @@ const CompetitionRaces = () => {
         .toUpperCase();
     };
 
-    sortedRaces.forEach((race) => {
+    if (registeredRows.length) {
+      registeredRows.forEach((entry) => {
+        const dimensionKey = isInternationalCompetition
+          ? String(entry.country || "UNK").toUpperCase()
+          : String(entry.clubCode || "UNK").toUpperCase();
+        const dimensionTitle = `${dimensionKey} - ${entry.clubName || dimensionKey}`;
+        const roster = entry.athleteRoster || [];
+
+        if (roster.length) {
+          roster.forEach((athlete, index) => {
+            raceRows.push({
+              rowSequence: rowSequence++,
+              dimensionKey,
+              dimensionTitle,
+              eventCode: entry.eventCode,
+              eventName: entry.eventName,
+              eventNumber: entry.eventNumber,
+              seat: seatLabelForIndex(index, roster.length),
+              athleteId: athlete.id,
+              athleteName: athlete.name,
+              birthDate: formatBirthDate(athlete.birthDate),
+              entryCount: index === 0 ? 1 : 0,
+            });
+          });
+          return;
+        }
+
+        raceRows.push({
+          rowSequence: rowSequence++,
+          dimensionKey,
+          dimensionTitle,
+          eventCode: entry.eventCode,
+          eventName: entry.eventName,
+          eventNumber: entry.eventNumber,
+          seat: "",
+          athleteName: "Unassigned",
+          birthDate: "",
+          entryCount: 1,
+        });
+      });
+    }
+
+    if (!registeredRows.length) sortedRaces.forEach((race) => {
       const categoryId = toDocumentId(race.category);
       const boatClassId = toDocumentId(race.boatClass);
       const category = categoryId
@@ -12376,6 +12611,8 @@ const CompetitionRaces = () => {
             eventName,
             eventNumber,
             seat: "",
+            athleteId:
+              toDocumentId(lane.athlete) || toDocumentId(laneAthlete),
             athleteName: formatAthleteName(laneAthlete),
             birthDate: formatBirthDate(
               laneAthlete.birthDate ||
@@ -12383,8 +12620,7 @@ const CompetitionRaces = () => {
                 laneAthlete.dob ||
                 null,
             ),
-            crewCount: 1,
-            athleteCount: 1,
+            entryCount: 1,
           });
           return;
         }
@@ -12468,12 +12704,12 @@ const CompetitionRaces = () => {
               eventName,
               eventNumber,
               seat: seatLabelForIndex(index, orderedCrewMembers.length),
+              athleteId: toDocumentId(member),
               athleteName: formatAthleteName(member),
               birthDate: formatBirthDate(
                 member.birthDate || member.dateOfBirth || member.dob || null,
               ),
-              crewCount: index === 0 ? 1 : 0,
-              athleteCount: 1,
+              entryCount: index === 0 ? 1 : 0,
             });
           });
           return;
@@ -12489,8 +12725,7 @@ const CompetitionRaces = () => {
           seat: "",
           athleteName: "Unassigned",
           birthDate: "",
-          crewCount: 1,
-          athleteCount: 1,
+          entryCount: 1,
         });
       });
     });
@@ -12577,19 +12812,20 @@ const CompetitionRaces = () => {
             key: row.dimensionKey,
             title: row.dimensionTitle,
             rows: [],
-            crews: 0,
-            athletes: 0,
+            entries: 0,
+            athleteIds: new Set(),
           });
         }
         const bucket = grouped.get(row.dimensionKey);
         bucket.rows.push(row);
-        bucket.crews += Number(row.crewCount || 0);
-        bucket.athletes += Number(row.athleteCount || 0);
+        bucket.entries += Number(row.entryCount || 0);
+        if (row.athleteId) bucket.athleteIds.add(row.athleteId);
       });
 
       const sections = Array.from(grouped.values())
         .map((section) => ({
           ...section,
+          athletes: section.athleteIds.size,
           rows: section.rows.sort((a, b) => {
             const numA = Number(a.eventNumber || Number.MAX_SAFE_INTEGER);
             const numB = Number(b.eventNumber || Number.MAX_SAFE_INTEGER);
@@ -12912,8 +13148,8 @@ const CompetitionRaces = () => {
         const afterTableY = (doc.lastAutoTable?.finalY || yPos) + 4;
         doc.setFontSize(9);
         doc.setFont(fontName, "bold");
-        doc.text("Crews:", leftMargin, afterTableY);
-        doc.text(String(section.crews), leftMargin + 18, afterTableY);
+        doc.text("Entries:", leftMargin, afterTableY);
+        doc.text(String(section.entries), leftMargin + 18, afterTableY);
         doc.text("Athletes:", leftMargin + 48, afterTableY);
         doc.text(String(section.athletes), leftMargin + 72, afterTableY);
       });
@@ -13022,6 +13258,8 @@ const CompetitionRaces = () => {
     boatClasses,
     raceAthleteLookup,
     registrationStats,
+    collectRegisteredEntriesRows,
+    loadingRegistration,
     resolveLaneCountry,
     isInternationalCompetition,
     scopeDimensionLabel,
@@ -13421,7 +13659,7 @@ const CompetitionRaces = () => {
             >
               🏆 Rankings
             </Button>
-            {canManageRaceSchedule ? (
+            {supportsFinalQualification ? (
               <Button
                 type="button"
                 variant="outline"

@@ -26,7 +26,10 @@ import {
   getCentreAthletes,
   triggerPhotoImport,
   exportEligibleAthletesExcel,
+  exportCurrentSeasonAthletesExcel,
   exportAthletePhotosZip,
+  listLicenseAttentionAthletes,
+  getAthleteMembershipSeasons,
 } from "../Controllers/athleteController.js";
 import { getLicenseStatisticsReport } from "../Controllers/licenseStatisticsController.js";
 import { allowRoles, protect } from "../Middleware/authMiddleware.js";
@@ -73,6 +76,18 @@ router.get(
   getAthleteStatistics,
 );
 router.get(
+  "/license-attention",
+  protect,
+  allowRoles("admin"),
+  listLicenseAttentionAthletes,
+);
+router.get(
+  "/seasons",
+  protect,
+  allowRoles("admin"),
+  getAthleteMembershipSeasons,
+);
+router.get(
   "/license-statistics",
   protect,
   allowRoles("admin"),
@@ -83,6 +98,12 @@ router.get(
   protect,
   allowRoles("admin"),
   exportEligibleAthletesExcel,
+);
+router.get(
+  "/export/current-season-excel",
+  protect,
+  allowRoles("admin"),
+  exportCurrentSeasonAthletesExcel,
 );
 router.get(
   "/export/photos-zip",

@@ -309,7 +309,12 @@ const CreateAthlete = () => {
   const [isUpdating, setIsUpdating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isExportingEligible, setIsExportingEligible] = useState(false);
+  const [isExportingCurrentSeason, setIsExportingCurrentSeason] =
+    useState(false);
   const [isExportingPhotos, setIsExportingPhotos] = useState(false);
+  const [exportSeasons, setExportSeasons] = useState([currentSeasonYear]);
+  const [selectedExportSeason, setSelectedExportSeason] =
+    useState(currentSeasonYear);
 
   const [documentDialog, setDocumentDialog] = useState({
     open: false,
@@ -439,6 +444,51 @@ const CreateAthlete = () => {
     loadClubs();
     return () => controller.abort();
   }, [isAdmin, token, userClubId]);
+
+  useEffect(() => {
+    if (!isAdmin || !token) {
+      return;
+    }
+
+    const controller = new AbortController();
+
+    async function loadExportSeasons() {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/athletes/seasons`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.message || "Failed to load athlete seasons");
+        }
+
+        const payload = await response.json();
+        const seasons = Array.isArray(payload?.seasons)
+          ? payload.seasons.filter(Number.isInteger)
+          : [];
+
+        if (!seasons.length) {
+          throw new Error("No athlete seasons are available to export");
+        }
+
+        setExportSeasons(seasons);
+        setSelectedExportSeason((previous) =>
+          seasons.includes(previous) ? previous : seasons[0],
+        );
+      } catch (error) {
+        if (error.name === "AbortError") {
+          return;
+        }
+        console.error(error);
+        toast.error(error.message || "Unable to load athlete seasons");
+      }
+    }
+
+    loadExportSeasons();
+    return () => controller.abort();
+  }, [isAdmin, token]);
 
   useEffect(() => {
     if (!token) {
@@ -1301,6 +1351,59 @@ const CreateAthlete = () => {
     }
   }, [isAdmin, token]);
 
+  const handleExportCurrentSeasonAthletes = useCallback(async () => {
+    if (!isAdmin) {
+      return;
+    }
+
+    try {
+      setIsExportingCurrentSeason(true);
+
+      const response = await fetch(
+        `${API_BASE_URL}/api/athletes/export/current-season-excel?season=${selectedExportSeason}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      );
+
+      if (!response.ok) {
+        let message = "Failed to export active athletes";
+        try {
+          const payload = await response.json();
+          if (payload?.message) {
+            message = payload.message;
+          }
+        } catch {
+          // Ignore JSON parse errors for binary responses.
+        }
+        throw new Error(message);
+      }
+
+      const blob = await response.blob();
+      const downloadUrl = URL.createObjectURL(blob);
+      const fileName = `active_athlete_memberships_${selectedExportSeason}.xlsx`;
+
+      const anchor = document.createElement("a");
+      anchor.href = downloadUrl;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(downloadUrl);
+
+      toast.success(
+        `Season ${selectedExportSeason} active athlete memberships exported successfully`,
+      );
+    } catch (error) {
+      console.error(error);
+      toast.error(error.message || "Failed to export active athletes");
+    } finally {
+      setIsExportingCurrentSeason(false);
+    }
+  }, [isAdmin, selectedExportSeason, token]);
+
   const handleExportAthletePhotos = useCallback(async () => {
     if (!isAdmin) {
       return;
@@ -1837,6 +1940,37 @@ const CreateAthlete = () => {
                 : "Export Eligible Athletes"}
             </Button>
           ) : null}
+          {isAdmin ? (
+            <>
+              <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
+                Season
+                <select
+                  value={selectedExportSeason}
+                  onChange={(event) =>
+                    setSelectedExportSeason(Number(event.target.value))
+                  }
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-slate-700 outline-none focus:border-blue-500"
+                  disabled={isExportingCurrentSeason}
+                >
+                  {exportSeasons.map((year) => (
+                    <option key={year} value={year}>
+                      {year}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleExportCurrentSeasonAthletes}
+                disabled={isExportingCurrentSeason}
+              >
+                {isExportingCurrentSeason
+                  ? `Exporting Season ${selectedExportSeason}...`
+                  : `Export Active Athletes - Season ${selectedExportSeason}`}
+              </Button>
+            </>
+          ) : null}
           <Button type="button" onClick={handleOpenCreateDialog}>
             Add athlete
           </Button>
@@ -1857,7 +1991,7 @@ const CreateAthlete = () => {
               </span>
             </div>
             <p className="text-sm text-slate-400">
-              Active athletes with memberships in the current season
+              All athletes with memberships in the current season
             </p>
           </div>
           <span className="text-xs text-slate-500">

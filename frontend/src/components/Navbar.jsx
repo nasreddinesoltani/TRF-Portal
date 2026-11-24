@@ -76,6 +76,12 @@ export const Navbar = () => {
         links: [
           { key: "dashboard", label: "Dashboard", to: "/dashboard" },
           { key: "analytics", label: "Analytics", to: "/analytics" },
+          {
+            key: "license-attention",
+            label: "License Attention",
+            to: "/license-attention",
+            roles: ["admin"],
+          },
         ],
       },
       {
