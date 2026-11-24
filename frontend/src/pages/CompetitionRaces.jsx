@@ -3396,6 +3396,205 @@ const CompetitionRaces = () => {
     return raceCategoryTypes.includes("international");
   }, [competition, categories, races]);
 
+  const categoryEventsByGender = useMemo(() => {
+    const eventMap = new Map();
+    const registrationEventKeys = new Set();
+
+    const isAllowedLightweightEvent = (category, boatClass) => {
+      const boatCode = String(boatClass?.code || "").toUpperCase();
+      const normalizedBoatCode = boatCode.replace(/^L[MW]?/, "");
+      const isLightweight =
+        boatClass?.weightClass === "lightweight" || /^L[MW]?\d/.test(boatCode);
+      if (!isLightweight) return true;
+
+      const categoryCode = String(category?.abbreviation || "").toUpperCase();
+      const categoryTitle = [
+        category?.titles?.en,
+        category?.titles?.fr,
+        category?.titles?.ar,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      const isSenior =
+        ["M", "W", "SM", "SW", "S"].includes(categoryCode) ||
+        categoryTitle.includes("senior");
+      const isU23 =
+        ["BM", "BW", "BMIX"].includes(categoryCode) ||
+        categoryCode.includes("U23") ||
+        categoryTitle.includes("under 23") ||
+        categoryTitle.includes("u23");
+
+      return (
+        (isSenior || isU23) &&
+        ["1X", "2X"].includes(normalizedBoatCode)
+      );
+    };
+
+    const resolveCategory = (categoryRef) => {
+      const categoryId = toDocumentId(categoryRef);
+      if (!categoryId) return null;
+      return (
+        categories.find((category) => toDocumentId(category) === categoryId) ||
+        (typeof categoryRef === "object" ? categoryRef : null) || {
+          _id: categoryId,
+          abbreviation: categoryId,
+          gender: "mixed",
+        }
+      );
+    };
+
+    const resolveBoatClass = (boatClassRef) => {
+      const boatClassId = toDocumentId(boatClassRef);
+      if (!boatClassId) return null;
+      return (
+        boatClasses.find((boatClass) => toDocumentId(boatClass) === boatClassId) ||
+        (typeof boatClassRef === "object" ? boatClassRef : null) || {
+          _id: boatClassId,
+          code: boatClassId,
+        }
+      );
+    };
+
+    const addEvent = (categoryRef, boatClassRef) => {
+      const categoryId = toDocumentId(categoryRef);
+      if (!categoryId) return null;
+
+      const boatClassId = toDocumentId(boatClassRef);
+      const key = `${categoryId}::${boatClassId || "unassigned"}`;
+      if (!eventMap.has(key)) {
+        const category = resolveCategory(categoryRef);
+        const boatClass = resolveBoatClass(boatClassRef);
+        eventMap.set(key, {
+          key,
+          categoryId,
+          boatClassId,
+          category,
+          boatClass,
+          count: 0,
+          code: boatClass
+            ? generateRaceCode(category, boatClass)
+            : category?.abbreviation || category?.titles?.en || "Unknown",
+          gender: normalizeGender(category?.gender) || "mixed",
+        });
+      }
+      return eventMap.get(key);
+    };
+
+    if (isInternationalCompetition) {
+      allowedCategories.forEach((category) => {
+        const gender = normalizeGender(category.gender) || "mixed";
+        allowedBoatClasses.forEach((boatClass) => {
+          if (
+            competition?.discipline &&
+            boatClass.discipline &&
+            boatClass.discipline !== competition.discipline
+          ) {
+            return;
+          }
+          const allowedGenders = Array.isArray(boatClass.allowedGenders)
+            ? boatClass.allowedGenders.map(normalizeGender)
+            : [];
+          if (allowedGenders.length && !allowedGenders.includes(gender)) {
+            return;
+          }
+          if (!isAllowedLightweightEvent(category, boatClass)) {
+            return;
+          }
+          addEvent(category, boatClass);
+        });
+      });
+    }
+
+    (registrationStats?.byCategory || []).forEach((categoryStats) => {
+      (categoryStats.entries || []).forEach((entry) => {
+        const categoryRef =
+          entry.category || categoryStats.id || categoryStats._id;
+        const categoryId = toDocumentId(categoryRef);
+        const category =
+          categories.find((item) => toDocumentId(item) === categoryId) ||
+          (typeof categoryRef === "object" ? categoryRef : null);
+        if (!category) return;
+
+        const boatClass = resolveBoatClass(entry.boatClass);
+        if (!isAllowedLightweightEvent(category, boatClass)) return;
+
+        const event = addEvent(category, boatClass);
+        if (event) {
+          event.count += 1;
+          registrationEventKeys.add(event.key);
+        }
+      });
+    });
+
+    const raceFallbackCounts = new Map();
+    races.forEach((race) => {
+      const category = resolveCategory(race.category);
+      if (!category) return;
+      const boatClass = resolveBoatClass(race.boatClass);
+      if (!isAllowedLightweightEvent(category, boatClass)) return;
+      (race.lanes || []).forEach((lane) => {
+        const event = addEvent(category, boatClass);
+        if (!event || registrationEventKeys.has(event.key)) return;
+
+        const crewIds = (Array.isArray(lane.crew) ? lane.crew : [])
+          .map(toDocumentId)
+          .filter(Boolean)
+          .sort();
+        const athleteId = toDocumentId(lane.athlete);
+        const entryKey = crewIds.length
+          ? `crew:${crewIds.join(":")}`
+          : athleteId
+            ? `athlete:${athleteId}`
+            : null;
+        if (!entryKey) return;
+
+        if (!raceFallbackCounts.has(event.key)) {
+          raceFallbackCounts.set(event.key, new Set());
+        }
+        raceFallbackCounts.get(event.key).add(entryKey);
+      });
+    });
+
+    raceFallbackCounts.forEach((entryKeys, key) => {
+      const event = eventMap.get(key);
+      if (event) event.count = entryKeys.size;
+    });
+
+    const orderedEvents = Array.from(eventMap.values())
+      .filter((event) => isInternationalCompetition || event.count > 0)
+      .sort((a, b) => {
+        const aAge = a.category?.minAge ?? Number.MAX_SAFE_INTEGER;
+        const bAge = b.category?.minAge ?? Number.MAX_SAFE_INTEGER;
+        return (
+          aAge - bAge ||
+          (a.category?.maxAge ?? Number.MAX_SAFE_INTEGER) -
+            (b.category?.maxAge ?? Number.MAX_SAFE_INTEGER) ||
+          a.code.localeCompare(b.code, undefined, { numeric: true })
+        );
+      });
+
+    const columns = {
+      men: orderedEvents.filter((event) => event.gender === "men"),
+      women: orderedEvents.filter((event) => event.gender === "women"),
+      mixed: orderedEvents.filter((event) => event.gender === "mixed"),
+    };
+    return {
+      columns,
+      showMixed: columns.mixed.length > 0,
+      hasEvents: orderedEvents.length > 0,
+    };
+  }, [
+    allowedBoatClasses,
+    allowedCategories,
+    boatClasses,
+    categories,
+    competition,
+    isInternationalCompetition,
+    races,
+    registrationStats,
+  ]);
+
   const scopeDimensionLabel = isInternationalCompetition ? "Country" : "Club";
   const supportsFinalQualification =
     canManageRaceSchedule &&
@@ -13757,39 +13956,93 @@ const CompetitionRaces = () => {
                     Loading registration data...
                   </div>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {combinedStats?.byCategory?.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => handleCategorySelect(cat.id)}
-                        className={`
-                      inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200
-                      ${
-                        autoGenState.category === cat.id
-                          ? "border-blue-500 bg-blue-50 text-blue-700 ring-2 ring-blue-200 shadow-sm"
-                          : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 hover:shadow-sm"
-                      }
-                    `}
-                      >
-                        <span className="font-semibold">{cat.name}</span>
-                        <span
-                          className={`
-                      rounded-full px-2 py-0.5 text-xs font-bold
-                      ${
-                        autoGenState.category === cat.id
-                          ? "bg-blue-200 text-blue-800"
-                          : "bg-slate-100 text-slate-600"
-                      }
-                    `}
-                        >
-                          {cat.count}
-                        </span>
-                      </button>
-                    ))}
-                    {!combinedStats?.byCategory?.length && (
-                      <p className="text-sm text-slate-500">
-                        No registrations found for this competition.
+                  <div
+                    className={`grid grid-cols-1 gap-3 md:grid-cols-2 ${
+                      categoryEventsByGender.showMixed ? "xl:grid-cols-3" : ""
+                    }`}
+                  >
+                    {[
+                      { key: "men", label: "Men" },
+                      { key: "women", label: "Women" },
+                      { key: "mixed", label: "Mixed" },
+                    ]
+                      .filter(
+                        (column) =>
+                          column.key !== "mixed" ||
+                          categoryEventsByGender.showMixed,
+                      )
+                      .map((column) => {
+                        const events =
+                          categoryEventsByGender.columns[column.key];
+                        const registeredEventCount = events.filter(
+                          (event) => event.count > 0,
+                        ).length;
+                        return (
+                          <div
+                            key={column.key}
+                            className="rounded-xl border border-slate-200 bg-white p-3"
+                          >
+                            <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
+                              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                                {column.label}
+                              </h3>
+                              <span className="text-xs text-slate-400">
+                                {events.length} {events.length === 1 ? "event" : "events"} ·{" "}
+                                {registeredEventCount} with registrations
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {events.map((event) => {
+                                const isSelected =
+                                  autoGenState.category === event.categoryId &&
+                                  (toDocumentId(autoGenState.boatClass) || "") ===
+                                    (event.boatClassId || "");
+                                return (
+                                  <button
+                                    key={event.key}
+                                    type="button"
+                                    aria-pressed={isSelected}
+                                    onClick={() =>
+                                      handleCategorySelect(
+                                        event.categoryId,
+                                        null,
+                                        null,
+                                        event.boatClassId || "",
+                                      )
+                                    }
+                                    className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                      isSelected
+                                        ? "border-blue-500 bg-blue-50 text-blue-800 ring-1 ring-blue-200"
+                                        : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50"
+                                    }`}
+                                  >
+                                    <span className="whitespace-nowrap font-semibold">
+                                      {event.code}
+                                    </span>
+                                    <span
+                                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                                        isSelected
+                                          ? "bg-blue-200 text-blue-800"
+                                          : "bg-slate-100 text-slate-600"
+                                      }`}
+                                    >
+                                      {event.count}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                              {!events.length && (
+                                <p className="rounded-lg bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+                                  No registered events.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    {!categoryEventsByGender.hasEvents && (
+                      <p className="text-sm text-slate-500 md:col-span-2 xl:col-span-3">
+                        No events are available for this competition.
                       </p>
                     )}
                   </div>
