@@ -20,6 +20,7 @@ import competitionRegistrationRoutes from "./Routes/competitionRegistrationRoute
 import rankingRoutes from "./Routes/rankingRoutes.js";
 import beachSprintRoutes from "./Routes/beachSprintRoutes.js";
 import countryRoutes from "./Routes/countryRoutes.js";
+import brevetArgentRoutes from "./Routes/brevetArgentRoutes.js";
 import publicRoutes from "./Routes/publicRoutes.js";
 import mongoose from "mongoose";
 import { syncAllCompetitionRegistrationStatuses } from "./Services/registrationStatusService.js";
@@ -152,6 +153,7 @@ app.use("/api/competitions", competitionRoutes);
 app.use("/api/rankings", rankingRoutes);
 app.use("/api/beach-sprint", beachSprintRoutes);
 app.use("/api/countries", countryRoutes);
+app.use("/api/brevet-argent", brevetArgentRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

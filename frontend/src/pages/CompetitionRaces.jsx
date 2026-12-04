@@ -20,10 +20,7 @@ import {
   buildStartListTableBody,
   sortStartListLanes,
 } from "../lib/startListPdf";
-import {
-  resolveLaneEntryLabel,
-  resolveEntryLabel,
-} from "../lib/nationLabel";
+import { resolveLaneEntryLabel, resolveEntryLabel } from "../lib/nationLabel";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
@@ -323,8 +320,8 @@ const FinalQualificationModal = ({
             </h3>
             <p className="text-sm text-slate-500 mt-1">
               Qualified crews per event by points accumulated over the
-              preliminary journeys. Lanes follow the international seeding
-              order (best rank → lane 3).
+              preliminary journeys. Lanes follow the international seeding order
+              (best rank → lane 3).
             </p>
           </div>
           <Button type="button" variant="ghost" size="sm" onClick={onClose}>
@@ -351,9 +348,7 @@ const FinalQualificationModal = ({
                   <div>
                     <p className="text-sm font-semibold text-slate-900">
                       {event.categoryLabel || "Event"}
-                      {event.boatClassLabel
-                        ? ` — ${event.boatClassLabel}`
-                        : ""}
+                      {event.boatClassLabel ? ` — ${event.boatClassLabel}` : ""}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
                       Final journey: J{event.finalJourneyIndex} ·{" "}
@@ -1413,7 +1408,9 @@ const EntriesTable = ({
                         {entry.clubCode}
                       </span>
                     ) : null}
-                    {(entry.athlete?.representingNation || entry.club || entry.clubCode) ? (
+                    {entry.athlete?.representingNation ||
+                    entry.club ||
+                    entry.clubCode ? (
                       <span className="flex-shrink-0 inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700 border border-indigo-200 min-w-[3.5rem] justify-center">
                         {entry.athlete?.representingNation ? (
                           <img
@@ -1423,17 +1420,18 @@ const EntriesTable = ({
                           />
                         ) : null}
                         <span>
-                           {resolveEntryLabel({
-                             club: entry.club,
-                             clubCode: entry.clubCode,
-                             nation:
-                               countryLabel(entry.athlete?.representingNation) ||
-                               entry.athlete?.representingNation ||
-                               entry.athlete?.nationalityCode,
-                              crewNumber: entry.crewNumber,
-                              isCrewLane:
-                                Array.isArray(entry.crew) && entry.crew.length > 1,
-                            })}
+                          {resolveEntryLabel({
+                            club: entry.club,
+                            clubCode: entry.clubCode,
+                            nation:
+                              countryLabel(entry.athlete?.representingNation) ||
+                              entry.athlete?.representingNation ||
+                              entry.athlete?.nationalityCode,
+                            crewNumber: entry.crewNumber,
+                            isCrewLane:
+                              Array.isArray(entry.crew) &&
+                              entry.crew.length > 1,
+                          })}
                         </span>
                       </span>
                     ) : null}
@@ -3215,7 +3213,58 @@ const CompetitionRaces = () => {
     // Merge registration stats with race stats to show all categories
     const athleteIds = new Set();
     const clubIds = new Set();
+    const countryCodes = new Set();
+    const clubIdsByCountry = new Map();
     const categoryCounts = {};
+
+    const addCountryRepresentation = (record) => {
+      const representingType = record?.representingType;
+      const athlete =
+        record?.athlete ||
+        (Array.isArray(record?.crew) ? record.crew[0] : null);
+      const club = record?.club;
+      const candidates =
+        representingType === "nation" || representingType === "individual"
+          ? [
+              record?.representingNation,
+              club?.country,
+              club?.iocCode,
+              athlete?.representingNation,
+              athlete?.nationalityCode,
+            ]
+          : [
+              club?.country,
+              club?.iocCode,
+              record?.representingNation,
+              athlete?.representingNation,
+              athlete?.nationalityCode,
+            ];
+      const rawCountry = candidates.find(
+        (value) =>
+          value !== undefined && value !== null && String(value).trim(),
+      );
+      if (!rawCountry) return;
+
+      const countryCode = String(rawCountry).trim().toUpperCase();
+      if (!/^[A-Z0-9]{2,4}$/.test(countryCode)) return;
+      const country = getCountry(countryCode)?.iocCode || countryCode;
+      countryCodes.add(country);
+
+      const clubId = toDocumentId(club);
+      if (
+        !clubId ||
+        club?.type === "country" ||
+        representingType === "nation" ||
+        representingType === "individual"
+      ) {
+        return;
+      }
+
+      if (!clubIdsByCountry.has(country)) {
+        clubIdsByCountry.set(country, new Set());
+      }
+      clubIdsByCountry.get(country).add(clubId);
+    };
 
     // First, add stats from registration entries
     if (registrationStats?.byCategory?.length > 0) {
@@ -3229,6 +3278,7 @@ const CompetitionRaces = () => {
           };
         }
         categoryCounts[cat.id].count += cat.count;
+        (cat.entries || []).forEach(addCountryRepresentation);
       });
     }
 
@@ -3258,6 +3308,14 @@ const CompetitionRaces = () => {
         }
 
         (race.lanes || []).forEach((lane) => {
+          const hasAthlete =
+            toDocumentId(lane?.athlete) ||
+            (Array.isArray(lane?.crew) &&
+              lane.crew.some((member) => toDocumentId(member)));
+          if (!hasAthlete) return;
+
+          addCountryRepresentation(lane);
+
           // Count clubs
           const clubId = toDocumentId(lane?.club);
           if (clubId) {
@@ -3329,11 +3387,16 @@ const CompetitionRaces = () => {
       totalEntries,
       totalAthletes,
       totalClubs,
+      totalCountries: countryCodes.size,
+      clubsByCountry: Array.from(clubIdsByCountry, ([country, ids]) => ({
+        country,
+        count: ids.size,
+      })).sort((a, b) => a.country.localeCompare(b.country)),
       byCategory: Object.values(categoryCounts).sort((a, b) =>
         a.name.localeCompare(b.name),
       ),
     };
-  }, [registrationStats, races, categories]);
+  }, [registrationStats, races, categories, getCountry]);
 
   const isInternationalCompetition = useMemo(() => {
     // Primary check: scope.type
@@ -3396,6 +3459,12 @@ const CompetitionRaces = () => {
     return raceCategoryTypes.includes("international");
   }, [competition, categories, races]);
 
+  const showInternationalClubBreakdown =
+    isInternationalCompetition &&
+    (["by_club", "mixed"].includes(competition?.scope?.participationMode) ||
+      (!competition?.scope?.participationMode &&
+        combinedStats?.clubsByCountry?.length > 0));
+
   const categoryEventsByGender = useMemo(() => {
     const eventMap = new Map();
     const registrationEventKeys = new Set();
@@ -3425,10 +3494,7 @@ const CompetitionRaces = () => {
         categoryTitle.includes("under 23") ||
         categoryTitle.includes("u23");
 
-      return (
-        (isSenior || isU23) &&
-        ["1X", "2X"].includes(normalizedBoatCode)
-      );
+      return (isSenior || isU23) && ["1X", "2X"].includes(normalizedBoatCode);
     };
 
     const resolveCategory = (categoryRef) => {
@@ -3448,7 +3514,9 @@ const CompetitionRaces = () => {
       const boatClassId = toDocumentId(boatClassRef);
       if (!boatClassId) return null;
       return (
-        boatClasses.find((boatClass) => toDocumentId(boatClass) === boatClassId) ||
+        boatClasses.find(
+          (boatClass) => toDocumentId(boatClass) === boatClassId,
+        ) ||
         (typeof boatClassRef === "object" ? boatClassRef : null) || {
           _id: boatClassId,
           code: boatClassId,
@@ -3573,6 +3641,18 @@ const CompetitionRaces = () => {
           a.code.localeCompare(b.code, undefined, { numeric: true })
         );
       });
+
+    const generatedEventKeys = new Set(
+      races.map(
+        (race) =>
+          `${toDocumentId(race.category)}::${
+            toDocumentId(race.boatClass) || "unassigned"
+          }`,
+      ),
+    );
+    orderedEvents.forEach((event) => {
+      event.hasGeneratedRaces = generatedEventKeys.has(event.key);
+    });
 
     const columns = {
       men: orderedEvents.filter((event) => event.gender === "men"),
@@ -4051,12 +4131,7 @@ const CompetitionRaces = () => {
       setValidationErrors([]);
       setValidationWarnings([]);
       if (autoGenState.category) {
-        handleCategorySelect(
-          autoGenState.category,
-          null,
-          null,
-          value,
-        );
+        handleCategorySelect(autoGenState.category, null, null, value);
       } else {
         setAutoGenState((previous) => ({
           ...previous,
@@ -4192,8 +4267,7 @@ const CompetitionRaces = () => {
         distance:
           race?.distanceOverride != null ? String(race.distanceOverride) : "",
         phase: race?.phase || "",
-        eventNumber:
-          race?.eventNumber != null ? String(race.eventNumber) : "",
+        eventNumber: race?.eventNumber != null ? String(race.eventNumber) : "",
       });
     },
     [formatDateTimeLocalValue, races],
@@ -4707,7 +4781,9 @@ const CompetitionRaces = () => {
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(payload.message || "Failed to mark all groups official");
+        throw new Error(
+          payload.message || "Failed to mark all groups official",
+        );
       }
 
       toast.success(
@@ -7193,8 +7269,7 @@ const CompetitionRaces = () => {
             const pageLegendCount = (
               pageClubsMap.get(doc.internal.getNumberOfPages()) || []
             ).length;
-            const legendTop =
-              pageHeight - 35 - (pageLegendCount * 4 + 7);
+            const legendTop = pageHeight - 35 - (pageLegendCount * 4 + 7);
             const nextStart = previousEndY + 30;
             if (legendTop - nextStart >= 55) {
               slotIndex = 1;
@@ -7480,7 +7555,7 @@ const CompetitionRaces = () => {
             .filter(Boolean)
             .sort((a, b) => (a.code || "").localeCompare(b.code || ""));
 
-           const laneCountry = (l) =>
+          const laneCountry = (l) =>
             resolveEntryLabel({
               club: l?.club,
               clubCode: l?.club?.code,
@@ -7514,48 +7589,48 @@ const CompetitionRaces = () => {
                 7
               : 0;
 
-            // Store clubs/countries for this page. Two races may share one
-            // page in the merged layout — merge and de-duplicate by code, so
-            // the (single-column) legend covers both races of the page.
-           const startListPageKey = doc.internal.getNumberOfPages();
-           const mergePageLegend = (entries) => {
-             const existing = pageClubsMap.get(startListPageKey) || [];
-             const byCode = new Map(
-               existing.map((club) => [club.code || club.name, club]),
-             );
-             for (const club of entries) {
-               const key = club.code || club.name;
-               if (!byCode.has(key)) byCode.set(key, club);
-             }
-             pageClubsMap.set(startListPageKey, [...byCode.values()]);
-           };
-           if (isInternationalCompetition) {
-             const clubNameForCode = (code) =>
-               (race.lanes || []).find((l) => l.club?.code === code)
-                 ?.club?.name || null;
-             mergePageLegend(
-               uniqueCountries.map((c) => {
-                 const cntry = getCountry(c);
-                 if (cntry) {
-                   return {
-                     code: cntry.iocCode || c,
-                     name: countryLabel(c) || cntry?.name || c,
-                     names: {
-                       fr: countryLabel(c) || cntry?.name || c,
-                       en: countryLabel(c) || cntry?.name || c,
-                     },
-                     nameAr: "",
-                   };
-                 }
-                 const clubName = clubNameForCode(c);
-                 return {
-                   code: c,
-                   name: clubName || c,
-                   names: { fr: clubName, en: clubName || c },
-                   nameAr: "",
-                 };
-               }),
-             );
+          // Store clubs/countries for this page. Two races may share one
+          // page in the merged layout — merge and de-duplicate by code, so
+          // the (single-column) legend covers both races of the page.
+          const startListPageKey = doc.internal.getNumberOfPages();
+          const mergePageLegend = (entries) => {
+            const existing = pageClubsMap.get(startListPageKey) || [];
+            const byCode = new Map(
+              existing.map((club) => [club.code || club.name, club]),
+            );
+            for (const club of entries) {
+              const key = club.code || club.name;
+              if (!byCode.has(key)) byCode.set(key, club);
+            }
+            pageClubsMap.set(startListPageKey, [...byCode.values()]);
+          };
+          if (isInternationalCompetition) {
+            const clubNameForCode = (code) =>
+              (race.lanes || []).find((l) => l.club?.code === code)?.club
+                ?.name || null;
+            mergePageLegend(
+              uniqueCountries.map((c) => {
+                const cntry = getCountry(c);
+                if (cntry) {
+                  return {
+                    code: cntry.iocCode || c,
+                    name: countryLabel(c) || cntry?.name || c,
+                    names: {
+                      fr: countryLabel(c) || cntry?.name || c,
+                      en: countryLabel(c) || cntry?.name || c,
+                    },
+                    nameAr: "",
+                  };
+                }
+                const clubName = clubNameForCode(c);
+                return {
+                  code: c,
+                  name: clubName || c,
+                  names: { fr: clubName, en: clubName || c },
+                  nameAr: "",
+                };
+              }),
+            );
           } else {
             mergePageLegend(uniqueClubs);
           }
@@ -7613,7 +7688,8 @@ const CompetitionRaces = () => {
                     lane?.crew?.[0]?.representingNation ||
                     lane?.crew?.[0]?.nationalityCode ||
                     lane?.club?.country;
-                  const country = getCountry(c)?.iocCode || c || lane?.club?.code || "-";
+                  const country =
+                    getCountry(c)?.iocCode || c || lane?.club?.code || "-";
                   return [
                     row[0],
                     resolveLaneEntryLabel(country, lane),
@@ -8286,7 +8362,7 @@ const CompetitionRaces = () => {
             .filter(Boolean)
             .sort((a, b) => (a.code || "").localeCompare(b.code || ""));
 
-           const laneCountry = (l) =>
+          const laneCountry = (l) =>
             resolveEntryLabel({
               club: l?.club,
               clubCode: l?.club?.code,
@@ -8321,34 +8397,34 @@ const CompetitionRaces = () => {
               : 0;
           const bottomMargin = 35 + legendBoxHeight + 20;
 
-           if (isInternationalCompetition) {
-             const clubNameForCode = (code) =>
-               (race.lanes || []).find((l) => l.club?.code === code)
-                 ?.club?.name || null;
-             pageClubsMap.set(
-               raceIndex + 1,
-               uniqueCountries.map((c) => {
-                 const cntry = getCountry(c);
-                 if (cntry) {
-                   return {
-                     code: cntry.iocCode || c,
-                     name: countryLabel(c) || cntry?.name || c,
-                     names: {
-                       fr: countryLabel(c) || cntry?.name || c,
-                       en: countryLabel(c) || cntry?.name || c,
-                     },
-                     nameAr: "",
-                   };
-                 }
-                 const clubName = clubNameForCode(c);
-                 return {
-                   code: c,
-                   name: clubName || c,
-                   names: { fr: clubName, en: clubName || c },
-                   nameAr: "",
-                 };
-               }),
-             );
+          if (isInternationalCompetition) {
+            const clubNameForCode = (code) =>
+              (race.lanes || []).find((l) => l.club?.code === code)?.club
+                ?.name || null;
+            pageClubsMap.set(
+              raceIndex + 1,
+              uniqueCountries.map((c) => {
+                const cntry = getCountry(c);
+                if (cntry) {
+                  return {
+                    code: cntry.iocCode || c,
+                    name: countryLabel(c) || cntry?.name || c,
+                    names: {
+                      fr: countryLabel(c) || cntry?.name || c,
+                      en: countryLabel(c) || cntry?.name || c,
+                    },
+                    nameAr: "",
+                  };
+                }
+                const clubName = clubNameForCode(c);
+                return {
+                  code: c,
+                  name: clubName || c,
+                  names: { fr: clubName, en: clubName || c },
+                  nameAr: "",
+                };
+              }),
+            );
           } else {
             pageClubsMap.set(raceIndex + 1, uniqueClubs);
           }
@@ -8394,7 +8470,8 @@ const CompetitionRaces = () => {
                     lane?.crew?.[0]?.representingNation ||
                     lane?.crew?.[0]?.nationalityCode ||
                     lane?.club?.country;
-                  const country = getCountry(c)?.iocCode || c || lane?.club?.code || "-";
+                  const country =
+                    getCountry(c)?.iocCode || c || lane?.club?.code || "-";
                   return [
                     row[0] || "",
                     resolveLaneEntryLabel(country, lane),
@@ -9038,18 +9115,18 @@ const CompetitionRaces = () => {
           l?.club?.code ||
           "";
 
-         const uniqueCountries = isInternationalCompetition
-           ? Array.from(
-               new Set(exportableLanes.map(laneCountry).filter(Boolean)),
-             ).sort()
-           : [];
+        const uniqueCountries = isInternationalCompetition
+          ? Array.from(
+              new Set(exportableLanes.map(laneCountry).filter(Boolean)),
+            ).sort()
+          : [];
 
-         const clubNameForCode = (code) =>
-           (exportableLanes || []).find((l) => l.club?.code === code)
-             ?.club?.name || null;
+        const clubNameForCode = (code) =>
+          (exportableLanes || []).find((l) => l.club?.code === code)?.club
+            ?.name || null;
 
-         // Unified legend entries (countries for international, clubs otherwise)
-         const legendEntries = isInternationalCompetition
+        // Unified legend entries (countries for international, clubs otherwise)
+        const legendEntries = isInternationalCompetition
           ? uniqueCountries.map((c) => {
               const cntry = getCountry(c);
               if (cntry) {
@@ -9229,7 +9306,8 @@ const CompetitionRaces = () => {
                 lane.crew?.[0]?.representingNation ||
                 lane.crew?.[0]?.nationalityCode ||
                 lane?.club?.country;
-              const country = getCountry(c)?.iocCode || c || lane?.club?.code || "-";
+              const country =
+                getCountry(c)?.iocCode || c || lane?.club?.code || "-";
               const idx = sortedLanes.indexOf(lane);
               const row = tableBody[idx];
               return [
@@ -9995,18 +10073,18 @@ const CompetitionRaces = () => {
           l?.club?.code ||
           "";
 
-         const uniqueCountries = isInternationalCompetition
-           ? Array.from(
-               new Set(allLanes.map(laneCountry).filter(Boolean)),
-             ).sort()
-           : [];
+        const uniqueCountries = isInternationalCompetition
+          ? Array.from(
+              new Set(allLanes.map(laneCountry).filter(Boolean)),
+            ).sort()
+          : [];
 
-         const clubNameForCode = (code) =>
-           (allLanes || []).find((l) => l.club?.code === code)
-             ?.club?.name || null;
+        const clubNameForCode = (code) =>
+          (allLanes || []).find((l) => l.club?.code === code)?.club?.name ||
+          null;
 
-         // Unified legend entries (countries for international, clubs otherwise)
-         const legendEntries = isInternationalCompetition
+        // Unified legend entries (countries for international, clubs otherwise)
+        const legendEntries = isInternationalCompetition
           ? uniqueCountries.map((c) => {
               const cntry = getCountry(c);
               if (cntry) {
@@ -10202,7 +10280,8 @@ const CompetitionRaces = () => {
                 lane.crew?.[0]?.representingNation ||
                 lane.crew?.[0]?.nationalityCode ||
                 lane?.club?.country;
-              const country = getCountry(c)?.iocCode || c || lane?.club?.code || "-";
+              const country =
+                getCountry(c)?.iocCode || c || lane?.club?.code || "-";
               const idx = sortedLanes.indexOf(lane);
               const row = tableBody[idx];
               return [
@@ -10680,19 +10759,13 @@ const CompetitionRaces = () => {
           const memberId = toDocumentId(member);
           if (memberId) athleteIds.add(memberId);
         });
-        const athleteRoster = athlete
-          ? [athlete]
-          : crewMembers;
+        const athleteRoster = athlete ? [athlete] : crewMembers;
 
         rows.push({
           eventCode: generateRaceCode(category, boatClass) || "-",
           eventName:
             formatEventTitleWithBoatClass(category, boatClass, "en") || "-",
-          eventNameAr: formatEventTitleWithBoatClass(
-            category,
-            boatClass,
-            "ar",
-          ),
+          eventNameAr: formatEventTitleWithBoatClass(category, boatClass, "ar"),
           eventNumber:
             eventNumberMap.get(`${categoryId}_${boatClassId || "null"}`) ||
             null,
@@ -10819,7 +10892,9 @@ const CompetitionRaces = () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     if (loadingRegistration && !registrationStats) {
-      toast.info("Registration data is still loading. Please try again shortly.");
+      toast.info(
+        "Registration data is still loading. Please try again shortly.",
+      );
       return;
     }
 
@@ -11251,7 +11326,9 @@ const CompetitionRaces = () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     if (loadingRegistration && !registrationStats) {
-      toast.info("Registration data is still loading. Please try again shortly.");
+      toast.info(
+        "Registration data is still loading. Please try again shortly.",
+      );
       return;
     }
 
@@ -11923,7 +12000,9 @@ const CompetitionRaces = () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     if (loadingRegistration && !registrationStats) {
-      toast.info("Registration data is still loading. Please try again shortly.");
+      toast.info(
+        "Registration data is still loading. Please try again shortly.",
+      );
       return;
     }
 
@@ -12139,10 +12218,7 @@ const CompetitionRaces = () => {
 
       const totalAthletesGlobal = isInternationalCompetition
         ? globalAthleteIds.size
-        : summaryRows.reduce(
-            (sum, row) => sum + Number(row.athletes || 0),
-            0,
-          );
+        : summaryRows.reduce((sum, row) => sum + Number(row.athletes || 0), 0);
       const totalEntriesGlobal = summaryRows.reduce(
         (sum, row) => sum + Number(row.entries || 0),
         0,
@@ -12672,7 +12748,9 @@ const CompetitionRaces = () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     if (loadingRegistration && !registrationStats) {
-      toast.info("Registration data is still loading. Please try again shortly.");
+      toast.info(
+        "Registration data is still loading. Please try again shortly.",
+      );
       return;
     }
 
@@ -12753,55 +12831,177 @@ const CompetitionRaces = () => {
       });
     }
 
-    if (!registeredRows.length) sortedRaces.forEach((race) => {
-      const categoryId = toDocumentId(race.category);
-      const boatClassId = toDocumentId(race.boatClass);
-      const category = categoryId
-        ? categories.find((item) => toDocumentId(item) === categoryId)
-        : null;
-      const boatClass = boatClassId
-        ? boatClasses.find((item) => toDocumentId(item) === boatClassId)
-        : null;
+    if (!registeredRows.length)
+      sortedRaces.forEach((race) => {
+        const categoryId = toDocumentId(race.category);
+        const boatClassId = toDocumentId(race.boatClass);
+        const category = categoryId
+          ? categories.find((item) => toDocumentId(item) === categoryId)
+          : null;
+        const boatClass = boatClassId
+          ? boatClasses.find((item) => toDocumentId(item) === boatClassId)
+          : null;
 
-      const eventCode = generateRaceCode(category, boatClass) || "-";
-      const eventName =
-        formatEventTitleWithBoatClass(category, boatClass, "en") ||
-        race.name ||
-        `Race ${race.order || "-"}`;
-      const eventNumber = Number(race?.order) || null;
+        const eventCode = generateRaceCode(category, boatClass) || "-";
+        const eventName =
+          formatEventTitleWithBoatClass(category, boatClass, "en") ||
+          race.name ||
+          `Race ${race.order || "-"}`;
+        const eventNumber = Number(race?.order) || null;
 
-      (race.lanes || []).filter(isAssignedLane).forEach((lane) => {
-        const laneAthlete =
-          typeof lane.athlete === "object" && lane.athlete?.firstName
-            ? lane.athlete
-            : raceAthleteLookup.get(toDocumentId(lane.athlete));
+        (race.lanes || []).filter(isAssignedLane).forEach((lane) => {
+          const laneAthlete =
+            typeof lane.athlete === "object" && lane.athlete?.firstName
+              ? lane.athlete
+              : raceAthleteLookup.get(toDocumentId(lane.athlete));
 
-        const crewMembers = Array.isArray(lane.crew)
-          ? lane.crew
-              .map((member) => {
-                if (member && typeof member === "object" && member.firstName) {
-                  return member;
-                }
-                return raceAthleteLookup.get(toDocumentId(member));
-              })
+          const crewMembers = Array.isArray(lane.crew)
+            ? lane.crew
+                .map((member) => {
+                  if (
+                    member &&
+                    typeof member === "object" &&
+                    member.firstName
+                  ) {
+                    return member;
+                  }
+                  return raceAthleteLookup.get(toDocumentId(member));
+                })
+                .filter(Boolean)
+            : [];
+
+          const clubCode =
+            lane?.club?.code ||
+            lane?.club?.name?.slice(0, 4).toUpperCase() ||
+            "-";
+          const clubName = resolveClubLabel(lane?.club) || clubCode;
+          const country = resolveLaneCountry(
+            lane,
+            laneAthlete || crewMembers[0],
+          );
+
+          const dimensionKey = isInternationalCompetition
+            ? String(country || "UNK").toUpperCase()
+            : String(clubCode || "UNK").toUpperCase();
+          const dimensionTitle = isInternationalCompetition
+            ? `${dimensionKey} - ${clubName}`
+            : `${dimensionKey} - ${clubName}`;
+
+          if (laneAthlete) {
+            raceRows.push({
+              rowSequence: rowSequence++,
+              dimensionKey,
+              dimensionTitle,
+              eventCode,
+              eventName,
+              eventNumber,
+              seat: "",
+              athleteId:
+                toDocumentId(lane.athlete) || toDocumentId(laneAthlete),
+              athleteName: formatAthleteName(laneAthlete),
+              birthDate: formatBirthDate(
+                laneAthlete.birthDate ||
+                  laneAthlete.dateOfBirth ||
+                  laneAthlete.dob ||
+                  null,
+              ),
+              entryCount: 1,
+            });
+            return;
+          }
+
+          if (crewMembers.length) {
+            const raceCategoryId = toDocumentId(race.category);
+            const raceBoatClassId = toDocumentId(race.boatClass);
+            const laneClubId = toDocumentId(lane?.club);
+            const laneCrewIds = crewMembers.map((member) =>
+              toDocumentId(member),
+            );
+            const laneCrewSignature = laneCrewIds
               .filter(Boolean)
-          : [];
+              .sort()
+              .join("|");
 
-        const clubCode =
-          lane?.club?.code ||
-          lane?.club?.name?.slice(0, 4).toUpperCase() ||
-          "-";
-        const clubName = resolveClubLabel(lane?.club) || clubCode;
-        const country = resolveLaneCountry(lane, laneAthlete || crewMembers[0]);
+            const registrationCandidates =
+              registrationEntriesByCategory.get(raceCategoryId) || [];
 
-        const dimensionKey = isInternationalCompetition
-          ? String(country || "UNK").toUpperCase()
-          : String(clubCode || "UNK").toUpperCase();
-        const dimensionTitle = isInternationalCompetition
-          ? `${dimensionKey} - ${clubName}`
-          : `${dimensionKey} - ${clubName}`;
+            const matchedRegistrationCrew = registrationCandidates.find(
+              (entry) => {
+                if (
+                  !Array.isArray(entry?.crew) ||
+                  entry.crew.length !== crewMembers.length
+                ) {
+                  return false;
+                }
 
-        if (laneAthlete) {
+                const entryBoatClassId = toDocumentId(entry?.boatClass);
+                if (
+                  raceBoatClassId &&
+                  entryBoatClassId &&
+                  entryBoatClassId !== raceBoatClassId
+                ) {
+                  return false;
+                }
+
+                const entryClubId = toDocumentId(entry?.club);
+                if (laneClubId && entryClubId && entryClubId !== laneClubId) {
+                  return false;
+                }
+
+                const entryCrewIds = entry.crew.map((member) =>
+                  toDocumentId(member),
+                );
+                const entryCrewSignature = entryCrewIds
+                  .filter(Boolean)
+                  .sort()
+                  .join("|");
+
+                return (
+                  entryCrewSignature && entryCrewSignature === laneCrewSignature
+                );
+              },
+            );
+
+            const registrationOrderMap = new Map(
+              (Array.isArray(matchedRegistrationCrew?.crew)
+                ? matchedRegistrationCrew.crew
+                : []
+              ).map((member, index) => [toDocumentId(member), index]),
+            );
+
+            const orderedCrewMembers = [...crewMembers].sort((a, b) => {
+              const idA = toDocumentId(a);
+              const idB = toDocumentId(b);
+              const orderA = registrationOrderMap.has(idA)
+                ? registrationOrderMap.get(idA)
+                : Number.MAX_SAFE_INTEGER;
+              const orderB = registrationOrderMap.has(idB)
+                ? registrationOrderMap.get(idB)
+                : Number.MAX_SAFE_INTEGER;
+              if (orderA !== orderB) return orderA - orderB;
+              return formatAthleteName(a).localeCompare(formatAthleteName(b));
+            });
+
+            orderedCrewMembers.forEach((member, index) => {
+              raceRows.push({
+                rowSequence: rowSequence++,
+                dimensionKey,
+                dimensionTitle,
+                eventCode,
+                eventName,
+                eventNumber,
+                seat: seatLabelForIndex(index, orderedCrewMembers.length),
+                athleteId: toDocumentId(member),
+                athleteName: formatAthleteName(member),
+                birthDate: formatBirthDate(
+                  member.birthDate || member.dateOfBirth || member.dob || null,
+                ),
+                entryCount: index === 0 ? 1 : 0,
+              });
+            });
+            return;
+          }
+
           raceRows.push({
             rowSequence: rowSequence++,
             dimensionKey,
@@ -12810,124 +13010,12 @@ const CompetitionRaces = () => {
             eventName,
             eventNumber,
             seat: "",
-            athleteId:
-              toDocumentId(lane.athlete) || toDocumentId(laneAthlete),
-            athleteName: formatAthleteName(laneAthlete),
-            birthDate: formatBirthDate(
-              laneAthlete.birthDate ||
-                laneAthlete.dateOfBirth ||
-                laneAthlete.dob ||
-                null,
-            ),
+            athleteName: "Unassigned",
+            birthDate: "",
             entryCount: 1,
           });
-          return;
-        }
-
-        if (crewMembers.length) {
-          const raceCategoryId = toDocumentId(race.category);
-          const raceBoatClassId = toDocumentId(race.boatClass);
-          const laneClubId = toDocumentId(lane?.club);
-          const laneCrewIds = crewMembers.map((member) => toDocumentId(member));
-          const laneCrewSignature = laneCrewIds
-            .filter(Boolean)
-            .sort()
-            .join("|");
-
-          const registrationCandidates =
-            registrationEntriesByCategory.get(raceCategoryId) || [];
-
-          const matchedRegistrationCrew = registrationCandidates.find(
-            (entry) => {
-              if (
-                !Array.isArray(entry?.crew) ||
-                entry.crew.length !== crewMembers.length
-              ) {
-                return false;
-              }
-
-              const entryBoatClassId = toDocumentId(entry?.boatClass);
-              if (
-                raceBoatClassId &&
-                entryBoatClassId &&
-                entryBoatClassId !== raceBoatClassId
-              ) {
-                return false;
-              }
-
-              const entryClubId = toDocumentId(entry?.club);
-              if (laneClubId && entryClubId && entryClubId !== laneClubId) {
-                return false;
-              }
-
-              const entryCrewIds = entry.crew.map((member) =>
-                toDocumentId(member),
-              );
-              const entryCrewSignature = entryCrewIds
-                .filter(Boolean)
-                .sort()
-                .join("|");
-
-              return (
-                entryCrewSignature && entryCrewSignature === laneCrewSignature
-              );
-            },
-          );
-
-          const registrationOrderMap = new Map(
-            (Array.isArray(matchedRegistrationCrew?.crew)
-              ? matchedRegistrationCrew.crew
-              : []
-            ).map((member, index) => [toDocumentId(member), index]),
-          );
-
-          const orderedCrewMembers = [...crewMembers].sort((a, b) => {
-            const idA = toDocumentId(a);
-            const idB = toDocumentId(b);
-            const orderA = registrationOrderMap.has(idA)
-              ? registrationOrderMap.get(idA)
-              : Number.MAX_SAFE_INTEGER;
-            const orderB = registrationOrderMap.has(idB)
-              ? registrationOrderMap.get(idB)
-              : Number.MAX_SAFE_INTEGER;
-            if (orderA !== orderB) return orderA - orderB;
-            return formatAthleteName(a).localeCompare(formatAthleteName(b));
-          });
-
-          orderedCrewMembers.forEach((member, index) => {
-            raceRows.push({
-              rowSequence: rowSequence++,
-              dimensionKey,
-              dimensionTitle,
-              eventCode,
-              eventName,
-              eventNumber,
-              seat: seatLabelForIndex(index, orderedCrewMembers.length),
-              athleteId: toDocumentId(member),
-              athleteName: formatAthleteName(member),
-              birthDate: formatBirthDate(
-                member.birthDate || member.dateOfBirth || member.dob || null,
-              ),
-              entryCount: index === 0 ? 1 : 0,
-            });
-          });
-          return;
-        }
-
-        raceRows.push({
-          rowSequence: rowSequence++,
-          dimensionKey,
-          dimensionTitle,
-          eventCode,
-          eventName,
-          eventNumber,
-          seat: "",
-          athleteName: "Unassigned",
-          birthDate: "",
-          entryCount: 1,
         });
       });
-    });
 
     if (!raceRows.length) {
       toast.info("No entries available to export.");
@@ -13899,15 +13987,42 @@ const CompetitionRaces = () => {
             <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-indigo-50 to-white p-4 shadow-sm hover:shadow-md transition-shadow">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-                  Registered Clubs
+                  {isInternationalCompetition
+                    ? "Registered Countries"
+                    : "Registered Clubs"}
                 </p>
                 <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center">
-                  <span className="text-indigo-600">🏛️</span>
+                  <span className="text-indigo-600">
+                    {isInternationalCompetition ? "🌍" : "🏛️"}
+                  </span>
                 </div>
               </div>
               <p className="mt-2 text-3xl font-bold text-slate-900">
-                {combinedStats?.totalClubs || 0}
+                {isInternationalCompetition
+                  ? combinedStats?.totalCountries || 0
+                  : combinedStats?.totalClubs || 0}
               </p>
+              {showInternationalClubBreakdown &&
+                combinedStats?.clubsByCountry?.length > 0 && (
+                  <div className="mt-2">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      Clubs by country
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {combinedStats.clubsByCountry.map(
+                        ({ country, count }) => (
+                          <span
+                            key={country}
+                            title={`${country}: ${count} clubs`}
+                            className="rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700"
+                          >
+                            {country}: {count}
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  </div>
+                )}
             </div>
             <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-purple-50 to-white p-4 shadow-sm hover:shadow-md transition-shadow">
               <div className="flex items-center justify-between">
@@ -13946,6 +14061,12 @@ const CompetitionRaces = () => {
               <span className="text-xs text-slate-400">
                 Click to load entries
               </span>
+              <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                <span className="rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                  {sortedRaces.length}
+                </span>
+                Races generated
+              </span>
             </div>
 
             <div className="space-y-4">
@@ -13962,9 +14083,9 @@ const CompetitionRaces = () => {
                     }`}
                   >
                     {[
-                      { key: "men", label: "Men" },
-                      { key: "women", label: "Women" },
-                      { key: "mixed", label: "Mixed" },
+                      { key: "men", label: "Men's Events" },
+                      { key: "women", label: "Women's Events" },
+                      { key: "mixed", label: "Mixed Events" },
                     ]
                       .filter(
                         (column) =>
@@ -13987,7 +14108,8 @@ const CompetitionRaces = () => {
                                 {column.label}
                               </h3>
                               <span className="text-xs text-slate-400">
-                                {events.length} {events.length === 1 ? "event" : "events"} ·{" "}
+                                {events.length}{" "}
+                                {events.length === 1 ? "event" : "events"} ·{" "}
                                 {registeredEventCount} with registrations
                               </span>
                             </div>
@@ -13995,13 +14117,18 @@ const CompetitionRaces = () => {
                               {events.map((event) => {
                                 const isSelected =
                                   autoGenState.category === event.categoryId &&
-                                  (toDocumentId(autoGenState.boatClass) || "") ===
-                                    (event.boatClassId || "");
+                                  (toDocumentId(autoGenState.boatClass) ||
+                                    "") === (event.boatClassId || "");
                                 return (
                                   <button
                                     key={event.key}
                                     type="button"
                                     aria-pressed={isSelected}
+                                    aria-label={`${event.code}: ${event.count} entries, ${
+                                      event.hasGeneratedRaces
+                                        ? "races generated"
+                                        : "races not generated"
+                                    }`}
                                     onClick={() =>
                                       handleCategorySelect(
                                         event.categoryId,
@@ -14020,10 +14147,12 @@ const CompetitionRaces = () => {
                                       {event.code}
                                     </span>
                                     <span
-                                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                                        isSelected
-                                          ? "bg-blue-200 text-blue-800"
-                                          : "bg-slate-100 text-slate-600"
+                                      className={`rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${
+                                        event.hasGeneratedRaces
+                                          ? "border-emerald-300 bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                                          : isSelected
+                                            ? "border-blue-200 bg-blue-200 text-blue-800"
+                                            : "border-slate-100 bg-slate-100 text-slate-600"
                                       }`}
                                     >
                                       {event.count}
@@ -14280,215 +14409,213 @@ const CompetitionRaces = () => {
                     </div>
                   </div>
 
-{/* Race Settings Card */}
-                    <div className="space-y-3 p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
-                      <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-                        <span className="text-base">⚙️</span> Settings
-                      </h3>
-                      <div className="space-y-3">
-                        {/* Event & Round — 3-col */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                          <div className="space-y-1">
-                            <Label
-                              htmlFor="autoEventNumber"
-                              className="text-xs text-slate-500 font-medium"
-                            >
-                              Event #
-                            </Label>
-                            <Input
-                              id="autoEventNumber"
-                              name="eventNumber"
-                              type="number"
-                              min="1"
-                              value={autoGenState.eventNumber}
-                              onChange={handleAutoGenFieldChange}
-                              placeholder="e.g. 16"
-                              className="h-9 text-sm"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label
-                              htmlFor="autoPhaseType"
-                              className="text-xs text-slate-500 font-medium"
-                            >
-                              Round type
-                            </Label>
-                            <Select
-                              id="autoPhaseType"
-                              name="phaseType"
-                              value={autoGenState.phaseType}
-                              onChange={handleAutoGenFieldChange}
-                              className="h-9 text-sm"
-                            >
-                              <option value="">—</option>
-                              <option value="Heat">Heat</option>
-                              <option value="Semi-Final">Semi-Final</option>
-                              <option value="Repechage">Repechage</option>
-                              <option value="Final">Final</option>
-                              <option value="Qualification">
-                                Qualification
-                              </option>
-                              <option value="Time Trial">Time Trial</option>
-                            </Select>
-                          </div>
-                          <div className="space-y-1">
-                            <Label
-                              htmlFor="autoPhaseScheme"
-                              className="text-xs text-slate-500 font-medium"
-                            >
-                              Numbering
-                            </Label>
-                            <Select
-                              id="autoPhaseScheme"
-                              name="phaseScheme"
-                              value={autoGenState.phaseScheme}
-                              onChange={handleAutoGenFieldChange}
-                              className="h-9 text-sm"
-                            >
-                              <option value="">—</option>
-                              <option value="numeric">1, 2, 3…</option>
-                              <option value="alphabetic">A, B, C…</option>
-                              <option value="simple">Type only</option>
-                            </Select>
-                          </div>
-                        </div>
-
-                        {/* Strategy & Race # — 2-col */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <Label
-                              htmlFor="autoStrategy"
-                              className="text-xs text-slate-500 font-medium"
-                            >
-                              Strategy
-                            </Label>
-                            <Select
-                              id="autoStrategy"
-                              name="strategy"
-                              value={autoGenState.strategy}
-                              onChange={handleAutoGenFieldChange}
-                              className="h-9 text-sm"
-                            >
-                              <option value="seeded">Seeded</option>
-                              <option value="random">Random</option>
-                            </Select>
-                          </div>
-                          <div className="space-y-1">
-                            <Label
-                              htmlFor="autoStartNumber"
-                              className="text-xs text-slate-500 font-medium"
-                            >
-                              Race #
-                            </Label>
-                            <Input
-                              id="autoStartNumber"
-                              name="startRaceNumber"
-                              type="number"
-                              min="1"
-                              value={autoGenState.startRaceNumber}
-                              onChange={handleAutoGenFieldChange}
-                              placeholder="Auto"
-                              className="h-9 text-sm"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Distance — 1-col */}
+                  {/* Race Settings Card */}
+                  <div className="space-y-3 p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
+                    <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
+                      <span className="text-base">⚙️</span> Settings
+                    </h3>
+                    <div className="space-y-3">
+                      {/* Event & Round — 3-col */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                         <div className="space-y-1">
                           <Label
-                            htmlFor="autoDistance"
+                            htmlFor="autoEventNumber"
                             className="text-xs text-slate-500 font-medium"
                           >
-                            Distance (m)
+                            Event #
                           </Label>
                           <Input
-                            id="autoDistance"
-                            name="distance"
+                            id="autoEventNumber"
+                            name="eventNumber"
                             type="number"
-                            min="0"
-                            step="100"
-                            value={autoGenState.distance}
+                            min="1"
+                            value={autoGenState.eventNumber}
                             onChange={handleAutoGenFieldChange}
-                            placeholder="Default"
+                            placeholder="e.g. 16"
                             className="h-9 text-sm"
                           />
                         </div>
-
-                        {/* Overwrite toggle */}
-                        <label className="flex items-center gap-3 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors">
-                          <input
-                            id="autoOverwrite"
-                            name="overwriteExisting"
-                            type="checkbox"
-                            checked={autoGenState.overwriteExisting}
+                        <div className="space-y-1">
+                          <Label
+                            htmlFor="autoPhaseType"
+                            className="text-xs text-slate-500 font-medium"
+                          >
+                            Round type
+                          </Label>
+                          <Select
+                            id="autoPhaseType"
+                            name="phaseType"
+                            value={autoGenState.phaseType}
                             onChange={handleAutoGenFieldChange}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                          />
-                          <span className="text-sm text-slate-700">
-                            Overwrite existing races
-                          </span>
-                        </label>
+                            className="h-9 text-sm"
+                          >
+                            <option value="">—</option>
+                            <option value="Heat">Heat</option>
+                            <option value="Semi-Final">Semi-Final</option>
+                            <option value="Repechage">Repechage</option>
+                            <option value="Final">Final</option>
+                            <option value="Qualification">Qualification</option>
+                            <option value="Time Trial">Time Trial</option>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label
+                            htmlFor="autoPhaseScheme"
+                            className="text-xs text-slate-500 font-medium"
+                          >
+                            Numbering
+                          </Label>
+                          <Select
+                            id="autoPhaseScheme"
+                            name="phaseScheme"
+                            value={autoGenState.phaseScheme}
+                            onChange={handleAutoGenFieldChange}
+                            className="h-9 text-sm"
+                          >
+                            <option value="">—</option>
+                            <option value="numeric">1, 2, 3…</option>
+                            <option value="alphabetic">A, B, C…</option>
+                            <option value="simple">Type only</option>
+                          </Select>
+                        </div>
                       </div>
-                    </div>
 
-                    {/* Timing Card */}
-                    <div className="space-y-3 p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
-                      <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-                        <Icons.Clock /> Schedule
-                      </h3>
-                      <div className="space-y-3">
+                      {/* Strategy & Race # — 2-col */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
                           <Label
-                            htmlFor="autoStartTime"
+                            htmlFor="autoStrategy"
                             className="text-xs text-slate-500 font-medium"
                           >
-                            Start Time
+                            Strategy
                           </Label>
-                          <Input
-                            id="autoStartTime"
-                            name="startTime"
-                            type="datetime-local"
-                            value={autoGenState.startTime}
+                          <Select
+                            id="autoStrategy"
+                            name="strategy"
+                            value={autoGenState.strategy}
                             onChange={handleAutoGenFieldChange}
                             className="h-9 text-sm"
-                          />
+                          >
+                            <option value="seeded">Seeded</option>
+                            <option value="random">Random</option>
+                          </Select>
                         </div>
                         <div className="space-y-1">
                           <Label
-                            htmlFor="autoInterval"
+                            htmlFor="autoStartNumber"
                             className="text-xs text-slate-500 font-medium"
                           >
-                            Interval (min)
+                            Race #
                           </Label>
                           <Input
-                            id="autoInterval"
-                            name="intervalMinutes"
+                            id="autoStartNumber"
+                            name="startRaceNumber"
                             type="number"
-                            min="0"
-                            value={autoGenState.intervalMinutes}
+                            min="1"
+                            value={autoGenState.startRaceNumber}
                             onChange={handleAutoGenFieldChange}
+                            placeholder="Auto"
                             className="h-9 text-sm"
                           />
                         </div>
-                        <div className="space-y-1">
-                          <Label
-                            htmlFor="autoSession"
-                            className="text-xs text-slate-500 font-medium"
-                          >
-                            Session Label
-                          </Label>
-                          <Input
-                            id="autoSession"
-                            name="sessionLabel"
-                            value={autoGenState.sessionLabel}
-                            onChange={handleAutoGenFieldChange}
-                            placeholder="Morning programme"
-                            className="h-9 text-sm"
-                          />
-                        </div>
+                      </div>
+
+                      {/* Distance — 1-col */}
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="autoDistance"
+                          className="text-xs text-slate-500 font-medium"
+                        >
+                          Distance (m)
+                        </Label>
+                        <Input
+                          id="autoDistance"
+                          name="distance"
+                          type="number"
+                          min="0"
+                          step="100"
+                          value={autoGenState.distance}
+                          onChange={handleAutoGenFieldChange}
+                          placeholder="Default"
+                          className="h-9 text-sm"
+                        />
+                      </div>
+
+                      {/* Overwrite toggle */}
+                      <label className="flex items-center gap-3 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors">
+                        <input
+                          id="autoOverwrite"
+                          name="overwriteExisting"
+                          type="checkbox"
+                          checked={autoGenState.overwriteExisting}
+                          onChange={handleAutoGenFieldChange}
+                          className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span className="text-sm text-slate-700">
+                          Overwrite existing races
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Timing Card */}
+                  <div className="space-y-3 p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
+                    <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
+                      <Icons.Clock /> Schedule
+                    </h3>
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="autoStartTime"
+                          className="text-xs text-slate-500 font-medium"
+                        >
+                          Start Time
+                        </Label>
+                        <Input
+                          id="autoStartTime"
+                          name="startTime"
+                          type="datetime-local"
+                          value={autoGenState.startTime}
+                          onChange={handleAutoGenFieldChange}
+                          className="h-9 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="autoInterval"
+                          className="text-xs text-slate-500 font-medium"
+                        >
+                          Interval (min)
+                        </Label>
+                        <Input
+                          id="autoInterval"
+                          name="intervalMinutes"
+                          type="number"
+                          min="0"
+                          value={autoGenState.intervalMinutes}
+                          onChange={handleAutoGenFieldChange}
+                          className="h-9 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="autoSession"
+                          className="text-xs text-slate-500 font-medium"
+                        >
+                          Session Label
+                        </Label>
+                        <Input
+                          id="autoSession"
+                          name="sessionLabel"
+                          value={autoGenState.sessionLabel}
+                          onChange={handleAutoGenFieldChange}
+                          placeholder="Morning programme"
+                          className="h-9 text-sm"
+                        />
                       </div>
                     </div>
                   </div>
+                </div>
 
                 {/* Advanced Options (Collapsible) */}
                 <div className="mb-4">
@@ -14898,7 +15025,7 @@ const CompetitionRaces = () => {
                           {markingOfficialResult
                             ? "Marking..."
                             : (selectedOfficialGroup?.status ||
-                                "unofficial") === "official"
+                                  "unofficial") === "official"
                               ? "Official ✓"
                               : "Mark official"}
                         </Button>

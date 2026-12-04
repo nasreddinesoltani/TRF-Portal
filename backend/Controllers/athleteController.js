@@ -1717,7 +1717,7 @@ export const getAthleteCompetitionHistory = asyncHandler(async (req, res) => {
 
   const athlete = await Athlete.findById(id)
     .select(
-      "firstName lastName firstNameAr lastNameAr licenseNumber birthDate gender memberships",
+      "firstName lastName firstNameAr lastNameAr licenseNumber birthDate gender memberships hasBrevetArgent",
     )
     .populate("memberships.club", "name code")
     .lean();

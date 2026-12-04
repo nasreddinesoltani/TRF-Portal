@@ -1006,6 +1006,11 @@ const CompetitionDetail = () => {
                         name: formatEntryName(lane),
                         affiliation: getAffiliation(lane),
                         lane: lane.lane,
+                        hasBrevetArgent:
+                          lane.athletes?.length > 0 &&
+                          lane.athletes.every((member) =>
+                            Boolean(member.hasBrevetArgent),
+                          ),
                         status: lane.result?.status || "ok",
                         time:
                           lane.result?.status === "ok" &&
@@ -1037,6 +1042,9 @@ const CompetitionDetail = () => {
                       name: getEntryName(entry),
                       affiliation: getAffiliation(entry),
                       lane: entry.lane,
+                      hasBrevetArgent: Boolean(
+                        entry.athlete?.hasBrevetArgent,
+                      ) && !entry.crewNames?.includes(", "),
                       time:
                         entry.status === "ok"
                           ? formatTime(entry.elapsedMs)
@@ -1068,6 +1076,11 @@ const CompetitionDetail = () => {
                               <td className="col-pos">{row.pos ?? index + 1}</td>
                               <td className="col-name">
                                 {row.name}
+                                {row.hasBrevetArgent && (
+                                  <span className="pub-badge pub-badge--official ml-2">
+                                    Brevet Argent
+                                  </span>
+                                )}
                                 {showQualification && row.qualified && (
                                   <span
                                     className="pub-qual-badge"

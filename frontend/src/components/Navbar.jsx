@@ -107,6 +107,12 @@ export const Navbar = () => {
             roles: ["club_manager"],
             hidden: !clubId,
           },
+          {
+            key: "brevet-argent",
+            label: "Brevet Argent",
+            to: "/brevet-argent",
+            roles: ["admin", "club_manager"],
+          },
         ],
       },
       {

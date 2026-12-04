@@ -311,6 +311,8 @@ const serializeClub = (club) => {
     nameAr: club.nameAr || null,
     code: club.code || null,
     type: club.type || null,
+    country: club.country || null,
+    iocCode: club.iocCode || null,
   };
 };
 
@@ -781,7 +783,7 @@ const populateEntryDoc = async (entryDoc) =>
   entryDoc.populate([
     {
       path: "club",
-      select: "name nameAr code type country",
+      select: "name nameAr code type country iocCode",
     },
     {
       path: "athlete",
@@ -866,7 +868,7 @@ export const getRegistrationSummary = asyncHandler(async (req, res) => {
     .populate([
       {
         path: "club",
-        select: "name nameAr code type country",
+        select: "name nameAr code type country iocCode",
       },
       {
         path: "athlete",

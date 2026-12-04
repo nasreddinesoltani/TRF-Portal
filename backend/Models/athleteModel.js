@@ -244,6 +244,11 @@ const athleteSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
     },
+    hasBrevetArgent: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     licenseSequence: {
       type: Number,
       unique: true,

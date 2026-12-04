@@ -2080,6 +2080,11 @@ const ClubDetail = () => {
               {athlete.fullNameAr}
             </p>
           )}
+          {athlete.hasBrevetArgent && (
+            <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+              Brevet Argent
+            </span>
+          )}
           {idString && (
             <p className="text-[10px] text-slate-400 font-medium">{idString}</p>
           )}

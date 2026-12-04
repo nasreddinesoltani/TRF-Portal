@@ -622,7 +622,7 @@ export const getClubSummary = asyncHandler(async (req, res) => {
     .sort({ createdAt: -1 })
     .limit(5)
     .select(
-      "firstName lastName firstNameAr lastNameAr licenseNumber status isPara memberships createdAt cin passportNumber categoryAssignments",
+      "firstName lastName firstNameAr lastNameAr licenseNumber hasBrevetArgent status isPara memberships createdAt cin passportNumber categoryAssignments",
     )
     .lean();
 
@@ -649,6 +649,7 @@ export const getClubSummary = asyncHandler(async (req, res) => {
       lastName,
       fullName: `${firstName} ${lastName}`.trim(),
       licenseNumber: athlete.licenseNumber,
+      hasBrevetArgent: Boolean(athlete.hasBrevetArgent),
       cin: athlete.cin,
       passportNumber: athlete.passportNumber,
       isPara: athlete.isPara,
@@ -815,6 +816,7 @@ const buildAthleteClubView = (athlete, clubId, seasonYear) => {
       athlete.lastNameAr ?? ""
     }`.trim(),
     licenseNumber: athlete.licenseNumber,
+    hasBrevetArgent: Boolean(athlete.hasBrevetArgent),
     cin: athlete.cin,
     passportNumber: athlete.passportNumber,
     birthDate: athlete.birthDate,
@@ -887,7 +889,7 @@ export const getClubDetailsWithAthletes = asyncHandler(async (req, res) => {
   // They will be filtered/processed by normalizeClubMembership later
   const athletesRaw = await Athlete.find({ "memberships.club": id })
     .select(
-      "firstName lastName firstNameAr lastNameAr licenseNumber cin passportNumber birthDate gender isPara status licenseStatus documentsStatus documentsIssues memberships documents createdAt updatedAt categoryAssignments",
+      "firstName lastName firstNameAr lastNameAr licenseNumber hasBrevetArgent cin passportNumber birthDate gender isPara status licenseStatus documentsStatus documentsIssues memberships documents createdAt updatedAt categoryAssignments",
     )
     .populate("memberships.club", "name code");
 

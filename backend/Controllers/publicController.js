@@ -142,7 +142,7 @@ export const getPublicCompetitionResults = async (req, res) => {
       .populate("boatClass", "code names discipline weightClass")
       .populate(
         "entries.athlete",
-        "firstName lastName firstNameAr lastNameAr nationalityCode nationality",
+        "firstName lastName firstNameAr lastNameAr nationalityCode nationality hasBrevetArgent",
       )
       .populate("entries.club", "name nameAr code country")
       .lean();
@@ -164,8 +164,8 @@ export const getPublicCompetitionResults = async (req, res) => {
     const sourceRaces = sourceRaceIds.length
       ? await CompetitionRace.find({ _id: { $in: sourceRaceIds } })
           .select("phase name lanes.athlete lanes.crew")
-          .populate("lanes.athlete", "firstName lastName")
-          .populate("lanes.crew", "firstName lastName")
+          .populate("lanes.athlete", "firstName lastName hasBrevetArgent")
+          .populate("lanes.crew", "firstName lastName hasBrevetArgent")
           .lean()
       : [];
 
@@ -257,11 +257,11 @@ export const getPublicCompetitionProgramme = async (req, res) => {
       .populate("boatClass", "code names discipline weightClass")
       .populate(
         "lanes.athlete",
-        "firstName lastName firstNameAr lastNameAr nationalityCode nationality",
+        "firstName lastName firstNameAr lastNameAr nationalityCode nationality hasBrevetArgent",
       )
       .populate(
         "lanes.crew",
-        "firstName lastName firstNameAr lastNameAr nationalityCode nationality",
+        "firstName lastName firstNameAr lastNameAr nationalityCode nationality hasBrevetArgent",
       )
       .populate("lanes.club", "name nameAr code country")
       .sort({ startTime: 1, order: 1 })
@@ -340,6 +340,7 @@ export const getPublicCompetitionProgramme = async (req, res) => {
                   {
                     firstName: lane.athlete.firstName || "",
                     lastName: lane.athlete.lastName || "",
+                    hasBrevetArgent: Boolean(lane.athlete.hasBrevetArgent),
                   },
                 ]
               : []),
@@ -347,6 +348,7 @@ export const getPublicCompetitionProgramme = async (req, res) => {
               ? lane.crew.map((m) => ({
                   firstName: m.firstName || "",
                   lastName: m.lastName || "",
+                  hasBrevetArgent: Boolean(m.hasBrevetArgent),
                 }))
               : []),
           ],

@@ -23,6 +23,7 @@ const LicenseAttention = lazy(() => import("./pages/LicenseAttention"));
 const Clubs = lazy(() => import("./pages/Clubs"));
 const ClubDetail = lazy(() => import("./pages/ClubDetail"));
 const ImportAthletes = lazy(() => import("./pages/ImportAthletes"));
+const BrevetArgent = lazy(() => import("./pages/BrevetArgent"));
 const CategoryManagement = lazy(() => import("./pages/CategoryManagement"));
 const CountryManagement = lazy(() => import("./pages/CountryManagement"));
 const BoatClassManagement = lazy(() => import("./pages/BoatClassManagement"));
@@ -260,6 +261,14 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={["admin"]}>
                   <ImportAthletes />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/brevet-argent"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "club_manager"]}>
+                  <BrevetArgent />
                 </ProtectedRoute>
               }
             />
